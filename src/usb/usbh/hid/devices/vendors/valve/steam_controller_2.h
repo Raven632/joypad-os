@@ -45,6 +45,18 @@ static inline bool sc2_is_disconnect_report(const uint8_t* report, uint16_t len)
            (report[0] == SC2_WIRELESS_REPORT_ID || report[0] == SC2_WIRELESS_X_REPORT_ID);
 }
 
+// HAPTIC_RUMBLE output report without its ID (MsgHapticRumble in SDL): type,
+// intensity (16 bits), then speed (16 bits) and gain for the left and right motor.
+// SDL only sets the speeds.
+#define SC2_RUMBLE_REPORT_ID 0x80
+#define SC2_RUMBLE_PAYLOAD_LEN 9
+static inline void sc2_rumble_payload(uint8_t left, uint8_t right, uint8_t p[SC2_RUMBLE_PAYLOAD_LEN])
+{
+    for (int i = 0; i < SC2_RUMBLE_PAYLOAD_LEN; i++) p[i] = 0;
+    p[3] = p[4] = left;   // 0..255 -> 0..65535
+    p[6] = p[7] = right;
+}
+
 extern DeviceInterface steam_controller_2_interface;
 
 #endif // STEAM_CONTROLLER_2_H

@@ -4,6 +4,7 @@
 
 #include "usb/usbh/hid/devices/vendors/valve/steam_controller_2.h"
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
@@ -17,12 +18,21 @@ int main(void)
     };
     int failed = 0;
     int count = (int)(sizeof(cases) / sizeof(cases[0]));
+
+    // MsgHapticRumble: type, intensity, left speed and gain, right speed and gain
+    static const uint8_t expected[SC2_RUMBLE_PAYLOAD_LEN] = { 0, 0, 0, 0x80, 0x80, 0, 0xFF, 0xFF, 0 };
+    uint8_t payload[SC2_RUMBLE_PAYLOAD_LEN];
+    sc2_rumble_payload(0x80, 0xFF, payload);
+    if (memcmp(payload, expected, sizeof(expected)) != 0) {
+        printf("steam_controller_2: vibration payload is wrong\n");
+        failed++;
+    }
     for (int i = 0; i < count; i++) {
         if (sc2_is_disconnect_report(cases[i].report, cases[i].len) != cases[i].gone) {
             printf("steam_controller_2: case %d is wrong\n", i);
             failed++;
         }
     }
-    printf("steam_controller_2: %d checks, %d failed\n", count, failed);
+    printf("steam_controller_2: %d checks, %d failed\n", count + 1, failed);
     return failed != 0;
 }

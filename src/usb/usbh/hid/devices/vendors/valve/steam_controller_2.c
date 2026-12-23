@@ -78,7 +78,7 @@ static inline uint16_t sc2_pad_y(int16_t v) { return (uint16_t)(32767 - (int32_t
 
 static uint8_t prev_buttons_lo[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static uint32_t last_lizard_ms[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
-static uint8_t  last_rumble[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
+static uint8_t  last_rumble[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID][2];  // left, right
 static uint32_t last_rumble_ms[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static uint8_t  batt_level[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];    // 0-100, 0=unknown
 static bool     batt_charging[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
@@ -158,23 +158,18 @@ static void sc2_unmount(uint8_t dev_addr, uint8_t instance) {
 // through); gain stays 0 dB. It is an OUTPUT report — sent on the vendor interface's
 // interrupt-OUT endpoint (a FEATURE SET_REPORT is accepted but silently ignored).
 // Ref: SDL src/joystick/hidapi/SDL_hidapi_steam_triton.c.
-static void sc2_send_rumble(uint8_t dev_addr, uint8_t instance, uint8_t intensity) {
-    uint16_t speed = (uint16_t)(intensity * 257);          // 0..255 -> 0..65535
-    // payload after the report id (tuh_hid_send_report prepends 0x80):
-    // type, intensity_u16, left.speed_u16, left.gain, right.speed_u16, right.gain
-    uint8_t p[9];
-    p[0] = 0x00;                                            // type
-    p[1] = 0x00; p[2] = 0x00;                              // intensity (unused)
-    p[3] = (uint8_t)(speed & 0xFF); p[4] = (uint8_t)(speed >> 8);   // left.speed
-    p[5] = 0x00;                                            // left.gain (0 dB)
-    p[6] = (uint8_t)(speed & 0xFF); p[7] = (uint8_t)(speed >> 8);   // right.speed
-    p[8] = 0x00;                                            // right.gain (0 dB)
-    // The SC2 vendor interface has an interrupt-OUT endpoint, so the output report
-    // goes there. Fall back to a control OUTPUT SET_REPORT if it is ever absent.
-    if (!tuh_hid_send_report(dev_addr, instance, 0x80, p, sizeof(p))) {
-        uint8_t q[10]; q[0] = 0x80; memcpy(&q[1], p, sizeof(p));
-        tuh_hid_set_report(dev_addr, instance, 0, HID_REPORT_TYPE_OUTPUT, q, sizeof(q));
+// Returns false when the endpoint is busy: the caller tries again on the next tick.
+static bool sc2_send_rumble(uint8_t dev_addr, uint8_t instance, uint8_t left, uint8_t right) {
+    if (!tuh_hid_send_ready(dev_addr, instance)) return false;
+
+    static uint8_t report[1 + SC2_RUMBLE_PAYLOAD_LEN];  // outlives an async control transfer
+    report[0] = SC2_RUMBLE_REPORT_ID;
+    sc2_rumble_payload(left, right, &report[1]);
+    if (tuh_hid_send_report(dev_addr, instance, SC2_RUMBLE_REPORT_ID, &report[1], SC2_RUMBLE_PAYLOAD_LEN)) {
+        return true;
     }
+    // No interrupt-OUT endpoint: use a control OUTPUT SET_REPORT.
+    return tuh_hid_set_report(dev_addr, instance, 0, HID_REPORT_TYPE_OUTPUT, report, sizeof(report));
 }
 
 static void sc2_task(uint8_t dev_addr, uint8_t instance,
@@ -193,15 +188,17 @@ static void sc2_task(uint8_t dev_addr, uint8_t instance,
     }
 
     // Rumble: send on change, then keep re-sending every ~40ms while active so the
-    // hardware safety timeout doesn't cut it off. When it drops to 0 we simply stop
-    // sending and the controller auto-stops.
-    uint8_t rumble = config ? config->rumble : 0;
-    bool changed = (rumble != last_rumble[dev_addr][instance]);
-    if (rumble > 0 && (changed || now - last_rumble_ms[dev_addr][instance] >= SC2_RUMBLE_RESEND_MS)) {
-        sc2_send_rumble(dev_addr, instance, rumble);
+    // hardware safety timeout doesn't cut it off.
+    uint8_t left = config ? config->rumble_left : 0;
+    uint8_t right = config ? config->rumble_right : 0;
+    uint8_t *last = last_rumble[dev_addr][instance];
+    bool changed = (left != last[0] || right != last[1]);
+    bool refresh = (left || right) && now - last_rumble_ms[dev_addr][instance] >= SC2_RUMBLE_RESEND_MS;
+    if ((changed || refresh) && sc2_send_rumble(dev_addr, instance, left, right)) {
         last_rumble_ms[dev_addr][instance] = now;
+        last[0] = left;
+        last[1] = right;
     }
-    last_rumble[dev_addr][instance] = rumble;
 }
 
 static void sc2_process(uint8_t dev_addr, uint8_t instance,
