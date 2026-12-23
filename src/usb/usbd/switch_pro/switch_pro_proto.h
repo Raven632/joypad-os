@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "switch_hd_rumble.h"
+#include "switch_motion.h"
 
 #define SWITCH_PRO_REPORT_LEN 64
 
@@ -57,7 +58,7 @@ typedef struct {
 typedef struct {
     uint8_t mac[6];          // as printed: mac[0] is the first byte of 7C:BB:8A:..
     bool    streaming;       // host asked for the 0x30 state reports
-    bool    imu_enabled;
+    uint8_t motion_mode;     // SWITCH_MOTION_*, set by the host
     bool    vibration_enabled;
     uint8_t player_leds;     // raw mask from subcommand 0x30
     uint8_t timer;           // report counter, byte 1 of 0x21 and 0x30
@@ -65,6 +66,8 @@ typedef struct {
     switch_hd_rumble_t rumble[2];  // left, right
     uint8_t rumble_strength[2];    // what the motors should do now, 0..255
     uint8_t rumble_count;          // changes with every vibration report
+
+    switch_motion_t motion;        // the USB layer adds samples to it
 
     switch_pro_reply_t replies[SWITCH_PRO_REPLY_SLOTS];
     uint8_t reply_head;

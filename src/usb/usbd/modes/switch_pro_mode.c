@@ -8,9 +8,11 @@
 #include "tusb.h"
 #include "../usbd_mode.h"
 #include "../usbd.h"
+#include "../motion_source.h"
 #include "descriptors/switch_pro_descriptors.h"
 #include "platform/platform.h"
 #include "switch_pro/switch_pro_proto.h"
+#include <string.h>
 
 static switch_pro_t pro;
 static switch_pro_input_t input;
@@ -56,6 +58,19 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     input.ry = profile_out->right_y;
     input.battery = event->battery_level;
     input.charging = event->battery_charging;
+
+    if (event->has_motion) {
+        int16_t accel[3], gyro[3];
+        memcpy(accel, event->accel, sizeof(accel));
+        memcpy(gyro, event->gyro, sizeof(gyro));
+        if (motion_source_is_sc2(event->dev_addr, event->instance)) {
+            motion_sc2_to_ds4_frame(accel);
+            motion_sc2_to_ds4_frame(gyro);
+        }
+        switch_motion_add(&pro.motion, accel, gyro, event->accel_range, event->gyro_range, platform_time_us());
+    } else {
+        switch_motion_stop(&pro.motion);
+    }
     return true;
 }
 

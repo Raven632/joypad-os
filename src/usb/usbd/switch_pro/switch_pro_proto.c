@@ -217,7 +217,12 @@ static void handle_subcommand(switch_pro_t* s, uint8_t subcommand,
             break;
 
         case SUBCMD_ENABLE_IMU:
-            s->imu_enabled = first != 0;
+            s->motion_mode = first;
+            queue_reply(s, 0x80, subcommand, NULL, 0);
+            break;
+
+        case SUBCMD_IMU_SENSITIVITY:
+            if (arg_len >= 2) switch_motion_set_sensitivity(&s->motion, arg[0], arg[1]);
             queue_reply(s, 0x80, subcommand, NULL, 0);
             break;
 
@@ -243,7 +248,6 @@ static void handle_subcommand(switch_pro_t* s, uint8_t subcommand,
         case SUBCMD_NFC_CONFIG:
         case SUBCMD_NFC_STATE:
         case SUBCMD_SET_HOME_LED:
-        case SUBCMD_IMU_SENSITIVITY:
             queue_reply(s, 0x80, subcommand, NULL, 0);
             break;
 
@@ -348,6 +352,7 @@ void switch_pro_init(switch_pro_t* s, const uint8_t mac[6])
     memset(s, 0, sizeof(*s));
     memcpy(s->mac, mac, 6);
     switch_pro_stop_rumble(s);
+    switch_motion_reset(&s->motion);
 }
 
 void switch_pro_stop_rumble(switch_pro_t* s)
@@ -424,7 +429,7 @@ bool switch_pro_next_report(switch_pro_t* s, const switch_pro_input_t* in,
     memset(out, 0, SWITCH_PRO_REPORT_LEN);
     out[0] = SWITCH_PRO_IN_FULL_STATE;
     fill_state(s, in, out);
-    // Bytes 13..48 are three motion samples: zero until motion is supported.
+    switch_motion_fill(&s->motion, s->motion_mode, &out[13]);
     return true;
 }
 

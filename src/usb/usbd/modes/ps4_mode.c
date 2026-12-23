@@ -18,32 +18,7 @@
 #include "ps4_local_auth.h"
 #endif
 
-// Vendor detection for the IMU frame remap below.
-#if (defined(CONFIG_USB_HOST) || defined(CONFIG_USB)) && !defined(DISABLE_USB_HOST)
-#include "usb/usbh/hid/hid_registry.h"
-extern int hid_get_ctrl_type(uint8_t dev_addr, uint8_t instance);
-#endif
-#ifdef ENABLE_BTSTACK
-#include "bt/bthid/bthid.h"
-#endif
-
-// True when the source input is a Steam Controller 2 (USB or BLE). The SC2 reports
-// its IMU in the Triton device frame, which needs an SC2-specific remap to the DS4
-// output's expected (SDL) frame; other inputs (DS4/DualSense) are already in-frame.
-static bool ps4_input_is_sc2(uint8_t dev_addr, int8_t instance)
-{
-#if (defined(CONFIG_USB_HOST) || defined(CONFIG_USB)) && !defined(DISABLE_USB_HOST)
-    if (hid_get_ctrl_type(dev_addr, (uint8_t)instance) == CONTROLLER_STEAM_2) return true;
-#else
-    (void)instance;
-#endif
-#ifdef ENABLE_BTSTACK
-    bthid_device_t* d = bthid_get_device(dev_addr);
-    if (d && d->vendor_id == 0x28DE) return true;
-#endif
-    (void)dev_addr;
-    return false;
-}
+#include "../motion_source.h"  // whose axes the motion data is in
 
 // ============================================================================
 // STATE
@@ -225,7 +200,7 @@ static bool ps4_mode_send_report(uint8_t player_index,
         // and accel, per SDL's steam_triton driver). Without this the SC2 reads pitch
         // ~-90 when flat — sitting on the gimbal-lock singularity, so roll bounces.
         // DS4/DualSense inputs are already in-frame, so gate this to the SC2.
-        if (ps4_input_is_sc2(event->dev_addr, event->instance)) {
+        if (motion_source_is_sc2(event->dev_addr, event->instance)) {
             int32_t t;
             t = gyro[1];  gyro[1]  = gyro[2];  gyro[2]  = -t;
             t = accel[1]; accel[1] = accel[2]; accel[2] = -t;

@@ -104,7 +104,7 @@ static void test_new_session_forgets_the_old_one(void)
     host_subcommand(&s, 0x30, (const uint8_t[]){ 0x0F }, 1);
     switch_pro_connect(&s);
     CHECK_EQ(s.streaming, false);
-    CHECK_EQ(s.imu_enabled, false);
+    CHECK_EQ(s.motion_mode, SWITCH_MOTION_OFF);
     CHECK_EQ(s.player_leds, 0);
     CHECK_EQ(memcmp(s.mac, MAC, 6), 0);
     CHECK_EQ(next(&s, NULL), true);
@@ -233,13 +233,13 @@ static void test_host_settings(void)
     host_subcommand(&s, 0x48, (const uint8_t[]){ 1 }, 1);
     host_subcommand(&s, 0x30, (const uint8_t[]){ 0x03 }, 1);
     host_subcommand(&s, 0x31, NULL, 0);
-    CHECK_EQ(s.imu_enabled, true);
+    CHECK_EQ(s.motion_mode, SWITCH_MOTION_PLAIN);
     CHECK_EQ(s.vibration_enabled, true);
     for (int i = 0; i < 4; i++) CHECK_EQ(next(&s, NULL), true);
     CHECK_EQ(out[14], 0x31);
     CHECK_EQ(out[15], 0x03);
     host_subcommand(&s, 0x40, (const uint8_t[]){ 0 }, 1);
-    CHECK_EQ(s.imu_enabled, false);
+    CHECK_EQ(s.motion_mode, SWITCH_MOTION_OFF);
 
     CHECK_EQ(s.streaming, false);
     host_subcommand(&s, 0x03, (const uint8_t[]){ 0x3F }, 1);  // not available on a cable
@@ -357,6 +357,41 @@ static void test_vibration(void)
     CHECK_EQ(s.rumble_strength[1], 0);
 }
 
+static void test_motion(void)
+{
+    static const int16_t flat[3] = { 0, 8192, 0 }, turn[3] = { 0, 1638, 0 };  // DualShock 4 axes
+    static const uint8_t plain[12] = { 0, 0, 0, 0, 0x00, 0x10, 0, 0, 0, 0, 0x94, 0x05 };
+    switch_pro_t s = streaming();
+    switch_motion_add(&s.motion, flat, turn, 4000, 2000, 1000);
+    next(&s, NULL);
+    for (int i = 13; i < 64; i++) CHECK_EQ(out[i], 0);  // the host has not asked for motion
+
+    host_subcommand(&s, 0x40, (const uint8_t[]){ 1 }, 1);
+    next(&s, NULL);
+    CHECK_EQ(out[0], 0x21);
+    next(&s, NULL);
+    for (int i = 0; i < 36; i++) CHECK_EQ(out[13 + i], plain[i % 12]);
+    for (int i = 49; i < 64; i++) CHECK_EQ(out[i], 0);
+
+    host_subcommand(&s, 0x41, (const uint8_t[]){ 2, 1, 1, 1 }, 4);  // 1000 deg/s, 4 g
+    next(&s, NULL);
+    next(&s, NULL);
+    CHECK_EQ(out[13 + 5], 0x20);
+    CHECK_EQ(out[13 + 11], 0x0B);
+
+    for (uint8_t mode = 2; mode <= 5; mode++) {  // the quaternion format
+        host_subcommand(&s, 0x40, &mode, 1);
+        next(&s, NULL);
+        next(&s, NULL);
+        CHECK_EQ(out[13 + 5], 0x20);
+        CHECK_EQ(out[13 + 6] & 3, 2);
+        CHECK_EQ(out[13 + 35] >> 2, 3);
+    }
+    switch_pro_connect(&s);  // a new host starts from the defaults
+    CHECK_EQ(s.motion_mode, SWITCH_MOTION_OFF);
+    CHECK_EQ(s.motion.gyro_sensitivity, 3);
+}
+
 static void test_control_transfer_path(void)
 {
     // SET_REPORT over endpoint 0: the USB stack has split the id off.
@@ -427,6 +462,7 @@ int main(void)
     test_flash();
     test_replies_keep_order_and_go_before_state();
     test_vibration();
+    test_motion();
     test_control_transfer_path();
     test_broken_input();
     test_mac();

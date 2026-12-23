@@ -5,7 +5,7 @@ CC ?= gcc
 CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
 SRC := ../src
 BUILD ?= build
-TESTS := test_switch_pro test_switch_hd_rumble test_steam_controller_2
+TESTS := test_switch_pro test_switch_hd_rumble test_switch_motion test_steam_controller_2
 PRO := $(SRC)/usb/usbd/switch_pro
 
 .PHONY: test clean
@@ -14,8 +14,9 @@ test: $(TESTS:%=run-%)
 run-%: $(BUILD)/%
 	./$<
 
-$(BUILD)/test_switch_pro: test_switch_pro.c $(PRO)/switch_pro_proto.c $(PRO)/switch_hd_rumble.c
+$(BUILD)/test_switch_pro: test_switch_pro.c $(PRO)/switch_pro_proto.c $(PRO)/switch_hd_rumble.c $(PRO)/switch_motion.c
 $(BUILD)/test_switch_hd_rumble: test_switch_hd_rumble.c $(PRO)/switch_hd_rumble.c
+$(BUILD)/test_switch_motion: test_switch_motion.c $(PRO)/switch_motion.c
 $(BUILD)/test_steam_controller_2: test_steam_controller_2.c
 
 $(BUILD)/%:
