@@ -320,7 +320,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         .accel = {accel_x, accel_y, accel_z},
         .gyro  = {gyro_x,  gyro_y,  gyro_z},
         .gyro_range  = 2000,
-        .accel_range = 4000,
+        .accel_range = 2000,  // +-2 g, as in SDL and the BLE driver
         .battery_level = batt_level[dev_addr][instance],
         .battery_charging = batt_charging[dev_addr][instance],
         .has_touch = has_touch,

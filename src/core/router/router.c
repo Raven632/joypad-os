@@ -928,6 +928,8 @@ static inline void router_merge_mode(const input_event_t* event, output_target_t
                         x_current_state.gyro[0] = dev->gyro[0];
                         x_current_state.gyro[1] = dev->gyro[1];
                         x_current_state.gyro[2] = dev->gyro[2];
+                        x_current_state.accel_range = dev->accel_range;
+                        x_current_state.gyro_range = dev->gyro_range;
                     }
 
                     // Pressure: use first device that has pressure data
