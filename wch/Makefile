@@ -178,6 +178,8 @@ SRC_C += \
 	$(JOYPAD)/usb/usbd/modes/sinput_mode.c \
 	$(JOYPAD)/usb/usbd/modes/xinput_mode.c \
 	$(JOYPAD)/usb/usbd/modes/switch_mode.c \
+	$(JOYPAD)/usb/usbd/modes/switch_pro_mode.c \
+	$(JOYPAD)/usb/usbd/switch_pro/switch_pro_proto.c \
 	$(JOYPAD)/usb/usbd/modes/ps3_mode.c \
 	$(JOYPAD)/usb/usbd/modes/psclassic_mode.c \
 	$(JOYPAD)/usb/usbd/modes/pcemini_mode.c \

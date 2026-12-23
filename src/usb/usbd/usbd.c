@@ -23,6 +23,7 @@
 #include "descriptors/xbox_og_descriptors.h"
 #include "descriptors/xinput_descriptors.h"
 #include "descriptors/switch_descriptors.h"
+#include "descriptors/switch_pro_descriptors.h"
 #include "descriptors/ps3_descriptors.h"
 #include "descriptors/psclassic_descriptors.h"
 #include "descriptors/ps4_descriptors.h"
@@ -124,6 +125,7 @@ static const char* mode_names[] = {
     [USB_OUTPUT_MODE_PCEMINI] = "PCE Mini",
     [USB_OUTPUT_MODE_CDC] = "CDC Config",
     [USB_OUTPUT_MODE_GBA_LINK] = "GBA Link (Dolphin)",
+    [USB_OUTPUT_MODE_SWITCH_PRO] = "Switch Pro",
 };
 
 // ============================================================================
@@ -145,6 +147,7 @@ void usbd_register_modes(void)
     usbd_modes[USB_OUTPUT_MODE_XINPUT] = &xinput_mode;
 #endif
     usbd_modes[USB_OUTPUT_MODE_SWITCH] = &switch_mode;
+    usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO] = &switch_pro_mode;
     usbd_modes[USB_OUTPUT_MODE_PS3] = &ps3_mode;
     usbd_modes[USB_OUTPUT_MODE_PSCLASSIC] = &psclassic_mode;
     usbd_modes[USB_OUTPUT_MODE_PS4] = &ps4_mode;
@@ -360,6 +363,7 @@ bool usbd_set_mode(usb_output_mode_t mode)
         mode != USB_OUTPUT_MODE_PS3 &&
         mode != USB_OUTPUT_MODE_PS4 &&
         mode != USB_OUTPUT_MODE_SWITCH &&
+        mode != USB_OUTPUT_MODE_SWITCH_PRO &&
         mode != USB_OUTPUT_MODE_PSCLASSIC &&
         mode != USB_OUTPUT_MODE_XBONE &&
         mode != USB_OUTPUT_MODE_XAC &&
@@ -457,6 +461,8 @@ void usbd_get_mode_color(usb_output_mode_t mode, uint8_t *r, uint8_t *g, uint8_t
             *r = 0; *g = 0; *b = 80; break;      // bright blue
         case USB_OUTPUT_MODE_SWITCH:
             *r = 64; *g = 0; *b = 0; break;      // red
+        case USB_OUTPUT_MODE_SWITCH_PRO:
+            *r = 40; *g = 0; *b = 40; break;     // magenta
         case USB_OUTPUT_MODE_KEYBOARD_MOUSE:
             *r = 64; *g = 64; *b = 0; break;     // yellow
         case USB_OUTPUT_MODE_PCEMINI:
@@ -479,7 +485,7 @@ usb_output_mode_t usbd_get_next_mode(void)
     // GameCube config mode: CDC-only, no mode cycling
     return USB_OUTPUT_MODE_CDC;
 #else
-    // Cycle through common modes: SInput → XInput → PS3 → PS4 → Switch → KB/Mouse → SInput
+    // Cycle through common modes: SInput → XInput → PS3 → PS4 → Switch → Switch Pro → KB/Mouse → SInput
     // (Skip less common: DInput, PS Classic, Xbox Original, Xbox One, XAC)
     switch (output_mode) {
         case USB_OUTPUT_MODE_SINPUT:
@@ -491,6 +497,8 @@ usb_output_mode_t usbd_get_next_mode(void)
         case USB_OUTPUT_MODE_PS4:
             return USB_OUTPUT_MODE_SWITCH;
         case USB_OUTPUT_MODE_SWITCH:
+            return USB_OUTPUT_MODE_SWITCH_PRO;
+        case USB_OUTPUT_MODE_SWITCH_PRO:
             return USB_OUTPUT_MODE_KEYBOARD_MOUSE;
         case USB_OUTPUT_MODE_KEYBOARD_MOUSE:
         default:
@@ -584,6 +592,7 @@ void usbd_init(void)
                 settings->usb_output_mode == USB_OUTPUT_MODE_PS3 ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_PS4 ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_SWITCH ||
+                settings->usb_output_mode == USB_OUTPUT_MODE_SWITCH_PRO ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_PSCLASSIC ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_XBONE ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_XAC ||
@@ -654,6 +663,13 @@ void usbd_init(void)
             // Switch mode: delegate to mode interface
             if (usbd_modes[USB_OUTPUT_MODE_SWITCH] && usbd_modes[USB_OUTPUT_MODE_SWITCH]->init) {
                 usbd_modes[USB_OUTPUT_MODE_SWITCH]->init();
+            }
+            break;
+
+        case USB_OUTPUT_MODE_SWITCH_PRO:
+            // Switch Pro mode: delegate to mode interface
+            if (usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO] && usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->init) {
+                usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->init();
             }
             break;
 
@@ -858,6 +874,16 @@ void usbd_task(void)
             const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH];
             if (mode && mode->is_ready && mode->is_ready()) {
                 usbd_send_report(0);
+            }
+            break;
+        }
+
+        case USB_OUTPUT_MODE_SWITCH_PRO: {
+            // Switch Pro mode: take new input, then answer the host or stream the state
+            const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
+            if (mode) {
+                usbd_send_report(0);
+                if (mode->task) mode->task();
             }
             break;
         }
@@ -1104,11 +1130,11 @@ static bool usbd_send_xinput_report(uint8_t player_index)
 }
 #endif
 
-// Send Switch report (Nintendo Switch mode) - uses mode interface
+// Send Switch report (Switch and Switch Pro modes) - uses mode interface
 static bool usbd_send_switch_report(uint8_t player_index)
 {
     // Use mode interface
-    const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH];
+    const usbd_mode_t* mode = usbd_modes[output_mode];
     if (!mode || !mode->send_report) {
         return false;
     }
@@ -1341,6 +1367,7 @@ bool usbd_send_report(uint8_t player_index)
             return usbd_send_xinput_report(player_index);
 #endif
         case USB_OUTPUT_MODE_SWITCH:
+        case USB_OUTPUT_MODE_SWITCH_PRO:
             return usbd_send_switch_report(player_index);
         case USB_OUTPUT_MODE_PS3:
             return usbd_send_ps3_report(player_index);
@@ -1656,6 +1683,8 @@ uint8_t const *tud_descriptor_device_cb(void)
             return (uint8_t const *)&xinput_device_descriptor;
         case USB_OUTPUT_MODE_SWITCH:
             return (uint8_t const *)&switch_device_descriptor;
+        case USB_OUTPUT_MODE_SWITCH_PRO:
+            return usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->get_device_descriptor();
         case USB_OUTPUT_MODE_PS3:
             return (uint8_t const *)&ps3_device_descriptor;
         case USB_OUTPUT_MODE_PSCLASSIC:
@@ -1820,6 +1849,8 @@ uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
             return xinput_config_descriptor;
         case USB_OUTPUT_MODE_SWITCH:
             return switch_config_descriptor;
+        case USB_OUTPUT_MODE_SWITCH_PRO:
+            return usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->get_config_descriptor();
         case USB_OUTPUT_MODE_PS3:
             return ps3_config_descriptor;
         case USB_OUTPUT_MODE_PSCLASSIC:
@@ -2005,6 +2036,8 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
                 str = XINPUT_MANUFACTURER;
             } else if (output_mode == USB_OUTPUT_MODE_SWITCH) {
                 str = SWITCH_MANUFACTURER;
+            } else if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+                str = SWITCH_PRO_MANUFACTURER;
             } else if (output_mode == USB_OUTPUT_MODE_PS3) {
                 str = PS3_MANUFACTURER;
             } else if (output_mode == USB_OUTPUT_MODE_PSCLASSIC) {
@@ -2036,6 +2069,8 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
                 str = XINPUT_PRODUCT;
             } else if (output_mode == USB_OUTPUT_MODE_SWITCH) {
                 str = SWITCH_PRODUCT;
+            } else if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+                str = SWITCH_PRO_PRODUCT;
             } else if (output_mode == USB_OUTPUT_MODE_PS3) {
                 str = PS3_PRODUCT;
             } else if (output_mode == USB_OUTPUT_MODE_PSCLASSIC) {
@@ -2059,7 +2094,11 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
             }
             break;
         case STRID_SERIAL:
-            str = usb_serial_str;  // Dynamic from board unique ID
+            if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+                str = SWITCH_PRO_SERIAL;
+            } else {
+                str = usb_serial_str;  // Dynamic from board unique ID
+            }
             break;
 #if CFG_TUD_CDC >= 1
         case STRID_CDC_DATA:
@@ -2101,6 +2140,9 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t itf)
     if (output_mode == USB_OUTPUT_MODE_SWITCH) {
         return switch_report_descriptor;
     }
+    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+        return usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->get_report_descriptor();
+    }
     if (output_mode == USB_OUTPUT_MODE_PS3) {
         return ps3_report_descriptor;
     }
@@ -2140,6 +2182,11 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
         return 0;
     }
 
+    // A Pro Controller answers through its input reports only
+    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+        return 0;
+    }
+
     // PS3 feature reports: delegate to mode interface
     if (output_mode == USB_OUTPUT_MODE_PS3) {
         const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_PS3];
@@ -2176,6 +2223,15 @@ __attribute__((weak)) void app_on_console_shutdown(void)
 
 void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer, uint16_t bufsize)
 {
+    // Switch Pro: the console sends these all the time, so no log line here
+    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+        const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
+        if (report_type == HID_REPORT_TYPE_OUTPUT && mode && mode->handle_output) {
+            mode->handle_output(report_id, buffer, bufsize);
+        }
+        return;
+    }
+
     printf("[usbd] set_report_cb: itf=%d report_id=0x%02x type=%d len=%d mode=%d\n",
            itf, report_id, report_type, bufsize, output_mode);
 
