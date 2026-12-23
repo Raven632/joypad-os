@@ -34,6 +34,16 @@
 #define SC2_PID_PUCK       0x1304
 #define SC2_INPUT_REPORT_ID 0x42   // ID_TRITON_CONTROLLER_STATE (TritonMTUFull_t, 54B)
 #define SC2_BATTERY_REPORT_ID 0x43 // ID_TRITON_BATTERY_STATUS (TritonBatteryStatus_t, 15B)
+#define SC2_WIRELESS_X_REPORT_ID 0x46 // ID_TRITON_WIRELESS_STATUS_X
+#define SC2_WIRELESS_REPORT_ID 0x79   // ID_TRITON_WIRELESS_STATUS (TritonWirelessStatus_t)
+
+// The puck says that its controller has gone (powered off or out of range).
+// Byte 1: 1 = disconnected, 2 = connected (SDL ETritonWirelessState).
+static inline bool sc2_is_disconnect_report(const uint8_t* report, uint16_t len)
+{
+    return len >= 2 && report[1] == 1 &&
+           (report[0] == SC2_WIRELESS_REPORT_ID || report[0] == SC2_WIRELESS_X_REPORT_ID);
+}
 
 extern DeviceInterface steam_controller_2_interface;
 

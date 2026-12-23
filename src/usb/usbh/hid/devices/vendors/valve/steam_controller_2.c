@@ -25,6 +25,7 @@
 #include "core/buttons.h"
 #include "core/input_event.h"
 #include "core/router/router.h"
+#include "core/services/players/manager.h"
 #include "usb/usbh/hid/hid_registry.h"  // device_interfaces[], CONTROLLER_KEYBOARD/MOUSE
 #include "platform/platform.h"          // platform_time_ms (lizard heartbeat)
 #include "tusb.h"
@@ -81,6 +82,7 @@ static uint8_t  last_rumble[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static uint32_t last_rumble_ms[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static uint8_t  batt_level[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];    // 0-100, 0=unknown
 static bool     batt_charging[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
+static bool     has_input[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // router holds a state from us
 #if SC2_DEBUG
 static uint8_t  logged_report_id[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 #endif
@@ -121,6 +123,16 @@ static void sc2_disable_lizard(uint8_t dev_addr, uint8_t instance) {
                        settings, sizeof(settings));
 }
 
+// Release what the controller was holding. The router keeps the last report, so
+// powering off with the Steam button would otherwise leave Home pressed.
+static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
+    if (!has_input[dev_addr][instance]) return;  // the puck may repeat its status
+    has_input[dev_addr][instance] = false;
+    prev_buttons_lo[dev_addr][instance] = 0;
+    router_device_disconnected(dev_addr, (int8_t)instance);
+    remove_players_by_address(dev_addr, instance);
+}
+
 static bool sc2_init(uint8_t dev_addr, uint8_t instance) {
     printf("[SC2] mounted dev_addr=%u instance=%u\n", dev_addr, instance);
     prev_buttons_lo[dev_addr][instance] = 0;
@@ -135,7 +147,7 @@ static bool sc2_init(uint8_t dev_addr, uint8_t instance) {
 
 static void sc2_unmount(uint8_t dev_addr, uint8_t instance) {
     printf("[SC2] unmounted dev_addr=%u instance=%u\n", dev_addr, instance);
-    prev_buttons_lo[dev_addr][instance] = 0;
+    sc2_controller_gone(dev_addr, instance);
 #if SC2_DEBUG
     logged_report_id[dev_addr][instance] = 0;
 #endif
@@ -211,6 +223,13 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         uint8_t state = report[1];
         batt_level[dev_addr][instance] = report[2];
         batt_charging[dev_addr][instance] = (state == 2 || state == 4);  // charging / done
+        return;
+    }
+
+    // Boot keyboard and mouse reports have no ID, so their first byte may match.
+    if (sc2_is_disconnect_report(report, len) &&
+        tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_NONE) {
+        sc2_controller_gone(dev_addr, instance);
         return;
     }
 
@@ -314,6 +333,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         },
     };
     router_submit_input(&event);
+    has_input[dev_addr][instance] = true;
 
     prev_buttons_lo[dev_addr][instance] = (uint8_t)(buttons & 0xFF);
 }
