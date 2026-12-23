@@ -1452,6 +1452,14 @@ static uint8_t usbd_get_rumble(void)
             }
             return 0;
         }
+        case USB_OUTPUT_MODE_SWITCH_PRO: {
+            // Switch Pro: delegate to mode interface
+            const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
+            if (mode && mode->get_rumble) {
+                return mode->get_rumble();
+            }
+            return 0;
+        }
         default:
             // HID/Switch modes: no standard rumble protocol
             return 0;
@@ -1526,6 +1534,15 @@ static bool usbd_get_feedback(output_feedback_t* fb)
         case USB_OUTPUT_MODE_SINPUT: {
             // SInput: delegate to mode interface
             const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SINPUT];
+            if (mode && mode->get_feedback) {
+                return mode->get_feedback(fb);
+            }
+            return false;
+        }
+
+        case USB_OUTPUT_MODE_SWITCH_PRO: {
+            // Switch Pro: delegate to mode interface
+            const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
             if (mode && mode->get_feedback) {
                 return mode->get_feedback(fb);
             }

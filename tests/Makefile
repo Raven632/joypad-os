@@ -5,7 +5,8 @@ CC ?= gcc
 CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
 SRC := ../src
 BUILD ?= build
-TESTS := test_switch_pro test_steam_controller_2
+TESTS := test_switch_pro test_switch_hd_rumble test_steam_controller_2
+PRO := $(SRC)/usb/usbd/switch_pro
 
 .PHONY: test clean
 test: $(TESTS:%=run-%)
@@ -13,12 +14,13 @@ test: $(TESTS:%=run-%)
 run-%: $(BUILD)/%
 	./$<
 
-$(BUILD)/test_switch_pro: test_switch_pro.c $(SRC)/usb/usbd/switch_pro/switch_pro_proto.c
+$(BUILD)/test_switch_pro: test_switch_pro.c $(PRO)/switch_pro_proto.c $(PRO)/switch_hd_rumble.c
+$(BUILD)/test_switch_hd_rumble: test_switch_hd_rumble.c $(PRO)/switch_hd_rumble.c
 $(BUILD)/test_steam_controller_2: test_steam_controller_2.c
 
 $(BUILD)/%:
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -MMD -I$(SRC) -I$(SRC)/usb/usbd/switch_pro -o $@ $(filter %.c,$^)
+	$(CC) $(CFLAGS) -MMD -I$(SRC) -I$(PRO) -o $@ $(filter %.c,$^) -lm
 
 -include $(wildcard $(BUILD)/*.d)
 

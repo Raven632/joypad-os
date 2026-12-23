@@ -18,6 +18,12 @@ static uint8_t report[SWITCH_PRO_REPORT_LEN];
 static bool report_waiting;  // built but not accepted by the USB stack yet
 static bool was_mounted;
 
+// Hosts repeat vibration all the time. If they stop, for example because the
+// console went to sleep, the motors must not keep running.
+#define RUMBLE_TIMEOUT_MS 1000
+static uint8_t rumble_count;
+static uint32_t last_rumble_ms;
+
 static void switch_pro_mode_init(void)
 {
     char serial[17];
@@ -28,6 +34,7 @@ static void switch_pro_mode_init(void)
     input = switch_pro_neutral;
     report_waiting = false;
     was_mounted = false;
+    rumble_count = pro.rumble_count;
 }
 
 static bool switch_pro_mode_is_ready(void)
@@ -57,6 +64,31 @@ static void switch_pro_mode_handle_output(uint8_t report_id, const uint8_t* data
     switch_pro_handle_output(&pro, report_id, data, len);
 }
 
+static uint8_t switch_pro_mode_get_rumble(void)
+{
+    return pro.rumble_strength[0] > pro.rumble_strength[1] ? pro.rumble_strength[0] : pro.rumble_strength[1];
+}
+
+// Reports the current strength every time, not only when it changes: a missed
+// "stop" would leave a controller vibrating.
+static bool switch_pro_mode_get_feedback(output_feedback_t* fb)
+{
+    fb->rumble_left = pro.rumble_strength[0];
+    fb->rumble_right = pro.rumble_strength[1];
+    fb->dirty = true;
+    return true;
+}
+
+static void stop_abandoned_rumble(void)
+{
+    uint32_t now = platform_time_ms();
+    if (rumble_count != pro.rumble_count) {
+        rumble_count = pro.rumble_count;
+        last_rumble_ms = now;
+    }
+    if (!tud_ready() || now - last_rumble_ms > RUMBLE_TIMEOUT_MS) switch_pro_stop_rumble(&pro);
+}
+
 static void switch_pro_mode_task(void)
 {
     bool mounted = tud_mounted();
@@ -65,6 +97,7 @@ static void switch_pro_mode_task(void)
         report_waiting = false;
     }
     was_mounted = mounted;
+    stop_abandoned_rumble();
 
     if (!tud_hid_ready()) return;
     if (!report_waiting) report_waiting = switch_pro_next_report(&pro, &input, report);
@@ -99,8 +132,8 @@ const usbd_mode_t switch_pro_mode = {
     .is_ready = switch_pro_mode_is_ready,
 
     .handle_output = switch_pro_mode_handle_output,
-    .get_rumble = NULL,
-    .get_feedback = NULL,
+    .get_rumble = switch_pro_mode_get_rumble,
+    .get_feedback = switch_pro_mode_get_feedback,
     .get_report = NULL,
     .get_class_driver = NULL,
     .task = switch_pro_mode_task,

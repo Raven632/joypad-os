@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "switch_hd_rumble.h"
 
 #define SWITCH_PRO_REPORT_LEN 64
 
@@ -61,6 +62,10 @@ typedef struct {
     uint8_t player_leds;     // raw mask from subcommand 0x30
     uint8_t timer;           // report counter, byte 1 of 0x21 and 0x30
 
+    switch_hd_rumble_t rumble[2];  // left, right
+    uint8_t rumble_strength[2];    // what the motors should do now, 0..255
+    uint8_t rumble_count;          // changes with every vibration report
+
     switch_pro_reply_t replies[SWITCH_PRO_REPLY_SLOTS];
     uint8_t reply_head;
     uint8_t reply_count;
@@ -79,6 +84,9 @@ void switch_pro_connect(switch_pro_t* s);
 // id is then data[0]) and non-zero for a control SET_REPORT with the id split off.
 void switch_pro_handle_output(switch_pro_t* s, uint8_t report_id,
                               const uint8_t* data, uint16_t len);
+
+// Silence both motors, for a host that has stopped sending.
+void switch_pro_stop_rumble(switch_pro_t* s);
 
 // Next report to send. Waiting replies go first, then the state report once the
 // host asked for it. Returns false when there is nothing to send.

@@ -30,6 +30,7 @@
 #define SUBCMD_ENABLE_VIBRATION 0x48
 #define SUBCMD_GET_VOLTAGE      0x50
 
+#define OUT_RUMBLE     2   // 4 bytes for the left side, 4 for the right
 #define OUT_SUBCMD     10
 #define OUT_SUBCMD_ARG 11
 
@@ -254,6 +255,14 @@ static void handle_subcommand(switch_pro_t* s, uint8_t subcommand,
     }
 }
 
+static void handle_rumble(switch_pro_t* s, const uint8_t* data)
+{
+    for (int side = 0; side < 2; side++) {
+        s->rumble_strength[side] = switch_hd_rumble_decode(&s->rumble[side], &data[4 * side]);
+    }
+    s->rumble_count++;
+}
+
 // ============================================================================
 // STATE REPORT
 // ============================================================================
@@ -338,6 +347,15 @@ void switch_pro_init(switch_pro_t* s, const uint8_t mac[6])
 {
     memset(s, 0, sizeof(*s));
     memcpy(s->mac, mac, 6);
+    switch_pro_stop_rumble(s);
+}
+
+void switch_pro_stop_rumble(switch_pro_t* s)
+{
+    for (int side = 0; side < 2; side++) {
+        switch_hd_rumble_reset(&s->rumble[side]);
+        s->rumble_strength[side] = 0;
+    }
 }
 
 void switch_pro_connect(switch_pro_t* s)
@@ -366,11 +384,14 @@ void switch_pro_handle_output(switch_pro_t* s, uint8_t report_id,
             break;
         case SWITCH_PRO_OUT_SUBCOMMAND:
             if (len > OUT_SUBCMD) {
+                handle_rumble(s, &report[OUT_RUMBLE]);
                 handle_subcommand(s, report[OUT_SUBCMD], &report[OUT_SUBCMD_ARG],
                                   (uint16_t)(len - OUT_SUBCMD_ARG));
             }
             break;
-        case SWITCH_PRO_OUT_RUMBLE:  // vibration is not supported yet
+        case SWITCH_PRO_OUT_RUMBLE:
+            if (len >= OUT_RUMBLE + 8) handle_rumble(s, &report[OUT_RUMBLE]);
+            break;
         default:
             break;
     }

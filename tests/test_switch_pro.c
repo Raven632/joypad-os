@@ -317,6 +317,46 @@ static void test_replies_keep_order_and_go_before_state(void)
     }
 }
 
+static void test_vibration(void)
+{
+    static const uint8_t full[4] = { 0x74, 0xC8, 0x3D, 0x72 }, off[4] = { 0x00, 0x01, 0x40, 0x40 };
+    switch_pro_t s = streaming();
+    CHECK_EQ(s.rumble_strength[0], 0);
+    CHECK_EQ(s.rumble_strength[1], 0);
+
+    uint8_t packet[64] = { 0x10, 0x07 };  // left side only
+    memcpy(&packet[2], full, 4);
+    memcpy(&packet[6], off, 4);
+    uint8_t before = s.rumble_count;
+    host_sends(&s, packet, 10);
+    CHECK_EQ(s.rumble_strength[0], 255);
+    CHECK_EQ(s.rumble_strength[1], 0);
+    CHECK_EQ(s.rumble_count, before + 1);
+    CHECK_EQ(next(&s, NULL), true);
+    CHECK_EQ(out[0], 0x30);  // no reply to vibration
+
+    // Commands carry vibration too: here it moves to the right side.
+    packet[0] = 0x01;
+    memcpy(&packet[2], off, 4);
+    memcpy(&packet[6], full, 4);
+    packet[10] = 0x08;
+    host_sends(&s, packet, 12);
+    CHECK_EQ(s.rumble_strength[0], 0);
+    CHECK_EQ(s.rumble_strength[1], 255);
+
+    // USB commands do not touch it, a report that is too short neither.
+    host_usb(&s, 0x02);
+    switch_pro_handle_output(&s, 0, (const uint8_t[]){ 0x10, 0, 0, 1, 0x40, 0x40, 0, 1, 0x40 }, 9);
+    CHECK_EQ(s.rumble_strength[1], 255);
+
+    switch_pro_stop_rumble(&s);
+    CHECK_EQ(s.rumble_strength[1], 0);
+    host_sends(&s, packet, 12);
+    CHECK_EQ(s.rumble_strength[1], 255);
+    switch_pro_connect(&s);  // a new host starts silent
+    CHECK_EQ(s.rumble_strength[1], 0);
+}
+
 static void test_control_transfer_path(void)
 {
     // SET_REPORT over endpoint 0: the USB stack has split the id off.
@@ -386,6 +426,7 @@ int main(void)
     test_host_settings();
     test_flash();
     test_replies_keep_order_and_go_before_state();
+    test_vibration();
     test_control_transfer_path();
     test_broken_input();
     test_mac();
