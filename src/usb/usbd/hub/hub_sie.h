@@ -1,0 +1,70 @@
+// hub_sie.h - three USB devices on the one USB controller of an RP2350
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// The controller (SIE) answers for one address. Core 1 listens to the wire, sees during a
+// token which address it is for, and gives the controller the address and the buffers of
+// that device before the token ends. The idea and the way to read the wire while the
+// controller works (USBPHY_AS_GPIO with SOFTCON, SIO, MTIME as a cycle counter) are from
+// switch-pico, github.com/jyapayne/switch-pico, tools/pico_usb_address_probe and
+// src/firmware/usb/native_hub, MIT, Copyright (c) 2025 Joey Yakimowich-Payne. Other than
+// there core 1 serves the controller alone, without interrupts: core 0 is busy with the USB
+// host and may answer late, the hosts only see "not ready yet" (NAK) meanwhile.
+
+#ifndef HUB_SIE_H
+#define HUB_SIE_H
+
+#include "hub_wire.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#define HUB_PACKET 64
+#define HUB_CLOCK_KHZ 240000  // the system clock it needs: 20 cycles for a level
+
+// The hub's own channel for changes takes the place of EP1 IN
+enum { HUB_EP0_IN, HUB_EP0_OUT, HUB_EP1_IN, HUB_EP1_OUT, HUB_EP2_IN, HUB_EP2_OUT, HUB_CHANNELS };
+#define HUB_CHANGE_ENDPOINT 15
+
+typedef enum { HUB_EVENT_RESET, HUB_EVENT_SETUP, HUB_EVENT_DONE, HUB_EVENT_SUSPEND, HUB_EVENT_RESUME } hub_event_type_t;
+
+typedef struct {
+    hub_event_type_t type;
+    uint8_t slot, channel;  // of SETUP (without channel) and DONE
+    uint16_t len;
+    const uint8_t* data;    // what came in, valid until the next event
+} hub_event_t;
+
+void hub_sie_init(void);
+void hub_sie_core1(void);        // never returns
+bool hub_sie_running(void);      // core 1 has begun. Everything below needs it.
+void hub_sie_connect(void);      // the host may see us now
+bool hub_sie_ready(void);        // the wire can be read, other devices than the hub may appear
+bool hub_sie_failed(void);
+bool hub_sie_event(hub_event_t* event);
+
+// One packet. DONE follows, unless the host starts a new control transfer (EP0) or resets.
+void hub_sie_send(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len, bool data1);
+void hub_sie_receive(uint8_t slot, uint8_t channel, uint16_t len, bool data1);
+void hub_sie_stall(uint8_t slot);                      // EP0, until the next SETUP
+void hub_sie_halt(uint8_t slot, uint8_t channel);      // the others, until hub_sie_cancel()
+bool hub_sie_cancel(uint8_t slot, uint8_t channel);    // false = there was nothing to cancel
+
+// Switches the endpoints 1 and 2 of a device (the hub: its channel for changes) and empties them
+void hub_sie_open(uint8_t slot, bool open);
+
+// Who has which address. The devices in forget (bits) lose everything.
+void hub_sie_route(const uint8_t address[HUB_SLOTS], uint8_t forget);
+
+// For tests with a PC: how well it goes
+typedef struct {
+    uint32_t tokens[HUB_SLOTS];
+    uint32_t switches;
+    uint32_t late;           // switched after the token could already be over
+    uint32_t slowest;        // clock cycles from the last level read to the finished switch
+    uint32_t longest_work;   // clock cycles between two packets, should be less than 100
+    uint32_t longest_frame;  // clock cycles since the kind of a frame packet, less than 480
+    uint32_t unknown;        // packets that begin like nothing known
+    uint8_t  phase, first_phase, last_phase;
+} hub_sie_stats_t;
+extern volatile hub_sie_stats_t hub_sie_stats;
+
+#endif // HUB_SIE_H

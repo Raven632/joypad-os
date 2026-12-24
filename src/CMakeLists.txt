@@ -1459,6 +1459,41 @@ target_link_libraries(joypad_usb_rp2350usba PRIVATE ${COMMON_LIBRARIES} tinyusb_
 joypad_target_common(joypad_usb_rp2350usba)
 joypad_add_btstack(joypad_usb_rp2350usba)
 
+# --- The same board as a pair of Joy-Con 2 ---
+# Core 1 reads the native USB wire to be a hub with two devices. It must never use the flash:
+# core 0 writes settings there without asking (CONFIG_NO_FLASH_LOCKOUT).
+option(JOYCON2_PAIR_TRIAL "Counters and a way back to the bootloader for tests at a PC" OFF)
+add_executable(joypad_usb_rp2350usba_pair)
+target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
+    CONFIG_USB=1
+    CONFIG_USB_HOST=1
+    CONFIG_PIO_USB_DP_PIN=12
+    PICO_DEFAULT_PIO_USB_DP_PIN=12
+    BOARD_TUH_RHPORT=1
+    WS2812_PIN=16
+    USE_BOOTSEL_BUTTON=1
+    APP_NAME="usb2usb"
+    CONFIG_JOYCON2_PAIR=1
+    CONFIG_NO_FLASH_LOCKOUT=1
+    $<$<BOOL:${JOYCON2_PAIR_TRIAL}>:CONFIG_JOYCON2_PAIR_TRIAL=1>
+)
+target_sources(joypad_usb_rp2350usba_pair PUBLIC ${COMMON_SOURCES} ${USB_DEVICE_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/usb2usb/app.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/joycon2_pair_mode.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_wire.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_usb.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_sie.c
+)
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_sie.c PROPERTIES
+    COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns;-fno-jump-tables")  # no calls and tables in the flash
+target_include_directories(joypad_usb_rp2350usba_pair PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/usb2usb
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd
+)
+target_link_libraries(joypad_usb_rp2350usba_pair PRIVATE ${COMMON_LIBRARIES} tinyusb_device tinyusb_pico_pio_usb hardware_vreg)
+joypad_target_common(joypad_usb_rp2350usba_pair)
+joypad_add_btstack(joypad_usb_rp2350usba_pair)
+
 # --- BT to USB (Pico W / Pico 2 W / Waveshare RP2350B-Plus-W built-in Bluetooth) ---
 # Only build when targeting a board with a built-in CYW43 / RM2 radio
 if (PICO_BOARD STREQUAL "pico_w" OR

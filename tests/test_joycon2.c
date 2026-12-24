@@ -340,6 +340,99 @@ static void test_motion(void)
     CHECK(memcmp(first, &out[20], 26) != 0);
 }
 
+// Both halves of a pair: every button and stick where it is printed
+static void test_pair(void)
+{
+    static joycon2_t half[2];
+    static const uint8_t left_address[6] = { 0x7C, 0xBB, 0x8A, 0x12, 0x34, 0x5E };
+    joycon2_init_half(&half[0], address, false);
+    joycon2_init_half(&half[1], left_address, true);
+    CHECK(!half[0].left && half[0].upright && half[1].left && half[1].upright);
+    joycon2_connect(&half[1]);
+    CHECK(half[1].left && half[1].upright && !memcmp(half[1].address, left_address, 6));
+
+    uint8_t out[64];
+    CHECK(joycon2_request(&half[1], JOYCON2_REQUEST_FACTORY_DATA, out) == 64);
+    CHECK(out[0x14] == 0x67 && out[0x15] == 0x20);
+    CHECK(joycon2_request(&half[0], JOYCON2_REQUEST_FACTORY_DATA, out) == 64);
+    CHECK(out[0x14] == 0x66 && out[0x15] == 0x20);
+    CHECK(joycon2_request(&half[1], JOYCON2_REQUEST_DEVICE_INFO, out) == 16 && out[10] == 0x5E);
+
+    // Kind of controller: 0 = left, 1 = right
+    uint8_t version[8] = { 0x10, 0x91, 0x00, 0x01, 0, 0, 0, 0 }, answers[2][JOYCON2_REPLY_MAX];
+    for (int i = 0; i < 2; i++) CHECK(joycon2_command(&half[i], version, 8, answers[i]) == 20);
+    CHECK(answers[1][11] == 0 && answers[0][11] == 1);
+    answers[0][11] = 0;
+    CHECK(!memcmp(answers[0], answers[1], 20));
+
+    // Bytes 2 and 3 from docs/hid_reports.md of switch2_controller_research
+    static const struct { uint32_t button; uint8_t right[2], left[2]; } buttons[] = {
+        { JP_BUTTON_B1, { 0x01, 0 }, { 0, 0 } }, { JP_BUTTON_B2, { 0x02, 0 }, { 0, 0 } },
+        { JP_BUTTON_B3, { 0x04, 0 }, { 0, 0 } }, { JP_BUTTON_B4, { 0x08, 0 }, { 0, 0 } },
+        { JP_BUTTON_R1, { 0x10, 0 }, { 0, 0 } }, { JP_BUTTON_R2, { 0x20, 0 }, { 0, 0 } },
+        { JP_BUTTON_S2, { 0x40, 0 }, { 0, 0 } }, { JP_BUTTON_R3, { 0x80, 0 }, { 0, 0 } },
+        { JP_BUTTON_A1, { 0, 0x01 }, { 0, 0 } }, { JP_BUTTON_A2, { 0, 0 }, { 0, 0x01 } },
+        { JP_BUTTON_DD, { 0, 0 }, { 0x01, 0 } }, { JP_BUTTON_DR, { 0, 0 }, { 0x02, 0 } },
+        { JP_BUTTON_DL, { 0, 0 }, { 0x04, 0 } }, { JP_BUTTON_DU, { 0, 0 }, { 0x08, 0 } },
+        { JP_BUTTON_L1, { 0, 0 }, { 0x10, 0 } }, { JP_BUTTON_L2, { 0, 0 }, { 0x20, 0 } },
+        { JP_BUTTON_S1, { 0, 0 }, { 0x40, 0 } }, { JP_BUTTON_L3, { 0, 0 }, { 0x80, 0 } },
+    };
+    uint8_t rest[2][3], report[JOYCON2_REPORT_LEN];
+    joycon2_input_t in = { .x = 128, .y = 128 };
+    for (int i = 0; i < 2; i++) {
+        joycon2_report(&half[i], &in, 0, report);
+        CHECK(!report[2] && !report[3]);
+        memcpy(rest[i], &report[5], 3);
+    }
+    for (unsigned k = 0; k < sizeof(buttons) / sizeof(buttons[0]); k++) {
+        in.buttons = buttons[k].button;
+        for (int i = 0; i < 2; i++) {
+            joycon2_report(&half[i], &in, 4000, report);
+            CHECK(!memcmp(&report[2], i ? buttons[k].left : buttons[k].right, 2));
+            CHECK(!memcmp(&report[5], rest[i], 3));  // the D-pad has its own buttons here
+        }
+    }
+    in.buttons = 0;
+
+    // Right and up are the greater values. Each axis moves alone and always the same way.
+    for (int i = 0; i < 2; i++) {
+        int before_x = -1, before_y = 4096;
+        for (int v = 0; v < 256; v++) {
+            in.x = (uint8_t)v;
+            in.y = 128;
+            joycon2_report(&half[i], &in, 8000, report);
+            int x = report[5] | (report[6] & 15) << 8, y = report[6] >> 4 | report[7] << 4;
+            CHECK(x > before_x && y == (rest[i][1] >> 4 | rest[i][2] << 4));
+            before_x = x;
+            in.x = 128;
+            in.y = (uint8_t)v;
+            joycon2_report(&half[i], &in, 8000, report);
+            x = report[5] | (report[6] & 15) << 8, y = report[6] >> 4 | report[7] << 4;
+            CHECK((v < 2 ? y <= before_y : y < before_y) && x == (rest[i][0] | (rest[i][1] & 15) << 8));
+            before_y = y;
+        }
+    }
+    in.y = 128;
+
+    // Both have a mouse. The motion data of the left one are one byte earlier.
+    static const uint8_t arg[4] = { 0x37 };
+    for (int i = 0; i < 2; i++) {
+        for (uint8_t sub = 2; sub <= 4; sub += 2) {
+            uint8_t request[12] = { 0x0C, 0x91, 0, sub, 0, 4, 0, 0 };
+            memcpy(&request[8], arg, 4);
+            joycon2_command(&half[i], request, 12, reply);
+        }
+        in.on_surface = true;
+        in.dx = 5;
+        in.dy = -3;
+        joycon2_report(&half[i], &in, 9000, report);
+        joycon2_report(&half[i], &in, 5000000, report);
+        joycon2_report(&half[i], &in, 5004000, report);
+        CHECK(report[i ? 14 : 15] == 30 && report[13] == 0x16);
+        CHECK(report[9] == 5 && report[10] == 0 && report[11] == 0xFD && report[12] == 0xFF);
+    }
+}
+
 int main(void)
 {
     joycon2_init(&joycon, address);
@@ -351,6 +444,7 @@ int main(void)
     test_features();
     test_mouse();
     test_motion();
+    test_pair();
     printf("joycon2: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

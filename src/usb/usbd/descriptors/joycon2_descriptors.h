@@ -1,4 +1,4 @@
-// joycon2_descriptors.h - USB descriptors of a right Joy-Con 2
+// joycon2_descriptors.h - USB descriptors of a Joy-Con 2, the right one if nothing else is said
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 //
 // Descriptor values follow GP2040-CE (MIT), headers/drivers/switch2pro/Switch2ProDescriptors.h,
@@ -30,6 +30,7 @@ static const uint8_t joycon2_device_qualifier[10] = {
     0x0A, 0x06, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40, 0x01, 0x00,
 };
 
+#define JOYCON2_REPORT_ID_AT 24  // where the report descriptor names the ID of its own report
 static const uint8_t joycon2_report_descriptor[] = {
     0x05, 0x01,        // Usage Page (Generic Desktop)
     0x09, 0x05,        // Usage (Gamepad)
@@ -106,5 +107,17 @@ static const uint16_t joycon2_languages[] = { 0x0409, 0x0402, 0x0801 };
 static const char* const joycon2_strings[] = {
     "Nintendo", "Joy-Con 2 (R)", "00", "Config_0", "If_Hid", "Switch 2 Pro Controller",
 };
+#define JOYCON2_NAME_STRING 2
+#define JOYCON2_NAME_LEFT   "Joy-Con 2 (L)"
+
+// The left one has another product number and another report ID
+static inline void joycon2_left_descriptors(uint8_t device[sizeof(joycon2_device_descriptor)],
+                                            uint8_t report[sizeof(joycon2_report_descriptor)])
+{
+    for (unsigned i = 0; i < sizeof(joycon2_device_descriptor); i++) device[i] = joycon2_device_descriptor[i];
+    device[10] = 0x67;
+    for (unsigned i = 0; i < sizeof(joycon2_report_descriptor); i++) report[i] = joycon2_report_descriptor[i];
+    report[JOYCON2_REPORT_ID_AT] = 0x07;
+}
 
 #endif // JOYCON2_DESCRIPTORS_H

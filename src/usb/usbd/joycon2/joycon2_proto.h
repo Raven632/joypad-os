@@ -1,4 +1,4 @@
-// joycon2_proto.h - right Joy-Con 2 over USB, with its mouse
+// joycon2_proto.h - Joy-Con 2 over USB: the right one with its mouse, or both halves of a pair
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 //
 // Pure logic, tested on a PC: tests/test_joycon2.c.
@@ -16,7 +16,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define JOYCON2_REPORT_ID    0x08
+#define JOYCON2_REPORT_ID      0x08  // right
+#define JOYCON2_REPORT_ID_LEFT 0x07
 #define JOYCON2_REPORT_LEN   63   // without the report ID
 #define JOYCON2_COMMAND_LEN  64
 #define JOYCON2_REPLY_MAX    96
@@ -27,12 +28,14 @@
 
 typedef struct {
     uint32_t buttons;       // JP_BUTTON_*
-    uint8_t  x, y;          // the stick: 0 = left / up, 128 = centre
+    uint8_t  x, y;          // the stick of this half: 0 = left / up, 128 = centre
     bool     on_surface;    // the mouse lies on a table
     int16_t  dx, dy;        // its way since the last report, right and down positive
 } joycon2_input_t;
 
 typedef struct {
+    bool     left;
+    bool     upright;       // one of a pair. A single one is held sideways.
     uint8_t  address[6];    // Bluetooth, as printed. Never on air: the host only stores it.
     uint8_t  link_key[16];
     bool     reports_on;
@@ -49,7 +52,11 @@ typedef struct {
     uint16_t motion_ticks;
 } joycon2_t;
 
+// A single right Joy-Con 2
 void joycon2_init(joycon2_t* s, const uint8_t address[6]);
+
+// One half of a pair
+void joycon2_init_half(joycon2_t* s, const uint8_t address[6], bool left);
 
 // The host has (re)connected
 void joycon2_connect(joycon2_t* s);

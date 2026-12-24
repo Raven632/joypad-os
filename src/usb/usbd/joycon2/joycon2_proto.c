@@ -1,4 +1,4 @@
-// joycon2_proto.c - right Joy-Con 2 over USB (see the header)
+// joycon2_proto.c - Joy-Con 2 over USB (see the header)
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 
 #include "joycon2_proto.h"
@@ -6,6 +6,8 @@
 #include <string.h>
 
 #define PRODUCT_ID 0x66, 0x20
+#define PRODUCT_LEFT 0x67  // instead of the 0x66
+#define TYPE_LEFT  0x00
 #define TYPE_RIGHT 0x01
 
 // Every command: number, direction, transport, subcommand, 0, length, 0, 0, data
@@ -35,6 +37,7 @@ enum {
 };
 
 #define ALL_FEATURES 0x37
+#define GRIP_PRODUCT 24  // in the reply to CMD_CHARGE_GRIP
 
 // ============================================================================
 // FLASH
@@ -43,6 +46,8 @@ enum {
 #define FACTORY_ADDRESS     0x13000
 #define FACTORY_SERIAL      8   // the last digits
 #define FACTORY_SERIAL_LEN  6
+#define FACTORY_PRODUCT     0x14
+#define FACTORY_HIGHLIGHT   0x1F
 
 static const uint8_t factory_data[] = {
     0x01, 0x00,
@@ -70,15 +75,26 @@ static const uint8_t flash_13100[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1a, 0x25, 0x1d, 0x41,
     0x42, 0x71, 0x2d, 0xbd, 0xf5, 0x31, 0x3d, 0x3e,
 };
+
+// ... and of a left one
+static const uint8_t left_13040[] = {
+    0x60, 0x7d, 0xd4, 0x41, 0x00, 0x3c, 0x49, 0x3b, 0xdb, 0xbf, 0xf3, 0x3b, 0xab, 0x41, 0x89, 0xbb,
+};
+static const uint8_t left_13060[] = { 0x64, 0x09, 0x00, 0x00 };
+static const uint8_t left_130a8[] = { 0xfd, 0x27, 0x85, 0xa6, 0x44, 0x4a, 0xba, 0x64, 0x4c };  // the rest of 13080 is the same
+static const uint8_t left_13100[] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xcc, 0x6e, 0x1d, 0x41,
+    0x6f, 0x75, 0xa1, 0x3d, 0x77, 0x1e, 0xe5, 0xbd,
+};
+
 static const uint8_t flash_13140[] = { 0x00, 0xd7, 0xa3, 0xbc, 0x41, 0xd7, 0xa3, 0xbc, 0x41 };
 
 // The stick calibration inside flash_13080, at 0x28: centre, way up, way down
-#define STICK_X_CENTER 0x80B
-#define STICK_Y_CENTER 0x7CC
-#define STICK_X_ABOVE  0x48B
-#define STICK_Y_ABOVE  0x4D5
-#define STICK_X_BELOW  0x4B2
-#define STICK_Y_BELOW  0x492
+typedef struct {
+    uint16_t center, above, below;
+} axis_t;
+static const axis_t stick_right[2] = { { 0x80B, 0x48B, 0x4B2 }, { 0x7CC, 0x4D5, 0x492 } };  // x, y
+static const axis_t stick_left[2]  = { { 0x7FD, 0x4A6, 0x4BA }, { 0x852, 0x4A4, 0x4C6 } };
 
 static void make_factory_data(const joycon2_t* s, uint8_t out[sizeof(factory_data)])
 {
@@ -86,6 +102,11 @@ static void make_factory_data(const joycon2_t* s, uint8_t out[sizeof(factory_dat
     for (int i = 0; i < FACTORY_SERIAL_LEN; i++) {
         uint8_t nibble = (s->address[3 + i / 2] >> (i % 2 ? 0 : 4)) & 0x0F;
         out[2 + FACTORY_SERIAL + i] = (uint8_t)('0' + nibble % 10);
+    }
+    if (s->left) {
+        static const uint8_t highlight[3] = { 0x9B, 0xE1, 0xE6 };
+        out[FACTORY_PRODUCT] = PRODUCT_LEFT;
+        memcpy(&out[FACTORY_HIGHLIGHT], highlight, sizeof(highlight));
     }
 }
 
@@ -108,6 +129,12 @@ static void read_flash(const joycon2_t* s, uint32_t address, uint8_t* out, uint8
     overlay(out, address, len, 0x13080, flash_13080, sizeof(flash_13080));
     overlay(out, address, len, 0x13100, flash_13100, sizeof(flash_13100));
     overlay(out, address, len, 0x13140, flash_13140, sizeof(flash_13140));
+    if (s->left) {
+        overlay(out, address, len, 0x13040, left_13040, sizeof(left_13040));
+        overlay(out, address, len, 0x13060, left_13060, sizeof(left_13060));
+        overlay(out, address, len, 0x130A8, left_130a8, sizeof(left_130a8));
+        overlay(out, address, len, 0x13100, left_13100, sizeof(left_13100));
+    }
 }
 
 // ============================================================================
@@ -303,6 +330,7 @@ static uint16_t answer(joycon2_t* s, uint8_t command, uint8_t sub, const uint8_t
                 uint16_t len = sub == 0x01 ? 36 : 68;
                 memset(data, 0xFF, len);
                 memcpy(data, grip, sizeof(grip));
+                if (s->left) data[GRIP_PRODUCT] = PRODUCT_LEFT;
                 return len;
             }
             return 0;
@@ -317,6 +345,9 @@ static uint16_t answer(joycon2_t* s, uint8_t command, uint8_t sub, const uint8_t
         case CMD_FEATURES:
             return features(s, sub, arg, data);
         case CMD_VERSION:
+            if (sub == 0x01 && s->left) {
+                REPLY(0x02, 0x01, 0x04, TYPE_LEFT, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x00);
+            }
             if (sub == 0x01) REPLY(0x02, 0x01, 0x04, TYPE_RIGHT, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x00);
             return 0;
         case CMD_11:
@@ -389,7 +420,7 @@ uint16_t joycon2_request(const joycon2_t* s, uint8_t request, uint8_t out[64])
 
 #define REPORT_MOUSE    9
 #define REPORT_SURFACE  13
-#define REPORT_MOTION   15    // length, then the data
+#define REPORT_MOTION   15    // length, then the data. One byte earlier in a left one.
 
 // The data are packed in a way nobody has published, so these are two samples from a real
 // Joy-Con 2: one held still, one lying on the table as a mouse. The console leaves mouse
@@ -406,17 +437,36 @@ static const uint8_t motion_on_table[26] = {
     0xB8, 0xBE, 0x0F, 0x8E, 0xC8, 0x99, 0xFE, 0x9C, 0xF8, 0x56, 0xFF, 0x00, 0x04,
 };
 
-static uint16_t stick(uint8_t v, uint16_t center, uint16_t above, uint16_t below)
+static uint16_t stick(uint8_t v, const axis_t* axis)
 {
     int32_t offset = v - 128;
-    return (uint16_t)(center + (offset > 0 ? offset * above / 127 : offset * below / 128));
+    return (uint16_t)(axis->center + (offset > 0 ? offset * axis->above / 127 : offset * axis->below / 128));
+}
+
+static void pack_stick(uint16_t x, uint16_t y, uint8_t out[3])
+{
+    out[0] = (uint8_t)x;
+    out[1] = (uint8_t)((x >> 8) | (y << 4));
+    out[2] = (uint8_t)(y >> 4);
+}
+
+typedef struct {
+    uint32_t from;
+    uint8_t  byte, bit;
+} map_t;
+
+static void press(uint32_t buttons, const map_t* map, unsigned count, uint8_t* out)
+{
+    for (unsigned i = 0; i < count; i++) {
+        if (buttons & map[i].from) out[2 + map[i].byte] |= map[i].bit;
+    }
 }
 
 // The host takes a single Joy-Con for one that is held sideways, with SL and SR on top.
 // So its left side is up: the buttons and the stick are turned to match the positions.
 static void sideways(const joycon2_input_t* in, uint8_t* out)
 {
-    static const struct { uint32_t from; uint8_t byte, bit; } map[] = {
+    static const map_t map[] = {
         { JP_BUTTON_B1, 0, 0x02 },  // bottom: A
         { JP_BUTTON_B2, 0, 0x08 },  // right:  X
         { JP_BUTTON_B3, 0, 0x01 },  // left:   B
@@ -430,9 +480,7 @@ static void sideways(const joycon2_input_t* in, uint8_t* out)
         { JP_BUTTON_R1, 1, 0x40 },  // SR
         { JP_BUTTON_L1, 1, 0x80 },  // SL
     };
-    for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
-        if (in->buttons & map[i].from) out[2 + map[i].byte] |= map[i].bit;
-    }
+    press(in->buttons, map, sizeof(map) / sizeof(map[0]), out);
 
     // No D-pad on this half: it pushes the stick
     uint8_t x = in->x, y = in->y;
@@ -440,11 +488,40 @@ static void sideways(const joycon2_input_t* in, uint8_t* out)
     if (in->buttons & JP_BUTTON_DR) x = 255;
     if (in->buttons & JP_BUTTON_DU) y = 0;
     if (in->buttons & JP_BUTTON_DD) y = 255;
-    uint16_t turned_x = stick(y, STICK_X_CENTER, STICK_X_ABOVE, STICK_X_BELOW);
-    uint16_t turned_y = stick(x, STICK_Y_CENTER, STICK_Y_ABOVE, STICK_Y_BELOW);
-    out[5] = (uint8_t)turned_x;
-    out[6] = (uint8_t)((turned_x >> 8) | (turned_y << 4));
-    out[7] = (uint8_t)(turned_y >> 4);
+    pack_stick(stick(y, &stick_right[0]), stick(x, &stick_right[1]), &out[5]);
+}
+
+// One of a pair: every button is where it is printed
+static void upright(bool left, const joycon2_input_t* in, uint8_t* out)
+{
+    static const map_t left_map[] = {
+        { JP_BUTTON_DD, 0, 0x01 },
+        { JP_BUTTON_DR, 0, 0x02 },
+        { JP_BUTTON_DL, 0, 0x04 },
+        { JP_BUTTON_DU, 0, 0x08 },
+        { JP_BUTTON_L1, 0, 0x10 },
+        { JP_BUTTON_L2, 0, 0x20 },
+        { JP_BUTTON_S1, 0, 0x40 },  // minus
+        { JP_BUTTON_L3, 0, 0x80 },
+        { JP_BUTTON_A2, 1, 0x01 },  // capture
+    };
+    static const map_t right_map[] = {
+        { JP_BUTTON_B1, 0, 0x01 },  // bottom: B
+        { JP_BUTTON_B2, 0, 0x02 },  // right:  A
+        { JP_BUTTON_B3, 0, 0x04 },  // left:   Y
+        { JP_BUTTON_B4, 0, 0x08 },  // top:    X
+        { JP_BUTTON_R1, 0, 0x10 },
+        { JP_BUTTON_R2, 0, 0x20 },
+        { JP_BUTTON_S2, 0, 0x40 },  // plus
+        { JP_BUTTON_R3, 0, 0x80 },
+        { JP_BUTTON_A1, 1, 0x01 },  // home
+    };
+    if (left) press(in->buttons, left_map, sizeof(left_map) / sizeof(left_map[0]), out);
+    else press(in->buttons, right_map, sizeof(right_map) / sizeof(right_map[0]), out);
+
+    const axis_t* axes = left ? stick_left : stick_right;
+    uint8_t up = in->y == 0 ? 255 : (uint8_t)(256 - in->y);  // here up is the greater one
+    pack_stick(stick(in->x, &axes[0]), stick(up, &axes[1]), &out[5]);
 }
 
 static void motion(joycon2_t* s, bool on_surface, uint32_t now_us, uint8_t* out)
@@ -478,7 +555,8 @@ void joycon2_report(joycon2_t* s, const joycon2_input_t* in, uint32_t now_us, ui
     memset(out, 0, JOYCON2_REPORT_LEN);
     out[0] = s->counter++;
     out[1] = STATUS_WIRED;
-    sideways(in, out);
+    if (s->upright) upright(s->left, in, out);
+    else sideways(in, out);
     out[4] = ALWAYS_4;
     out[8] = ALWAYS_8;
 
@@ -490,7 +568,9 @@ void joycon2_report(joycon2_t* s, const joycon2_input_t* in, uint32_t now_us, ui
         out[REPORT_MOUSE + 2] = (uint8_t)in->dy;
         out[REPORT_MOUSE + 3] = (uint8_t)((uint16_t)in->dy >> 8);
     }
-    if (!first && (s->features & JOYCON2_FEATURE_MOTION)) motion(s, on_surface, now_us, &out[REPORT_MOTION]);
+    if (!first && (s->features & JOYCON2_FEATURE_MOTION)) {
+        motion(s, on_surface, now_us, &out[s->left ? REPORT_MOTION - 1 : REPORT_MOTION]);
+    }
 }
 
 // ============================================================================
@@ -499,10 +579,11 @@ void joycon2_report(joycon2_t* s, const joycon2_input_t* in, uint32_t now_us, ui
 
 void joycon2_connect(joycon2_t* s)
 {
-    uint8_t address[6];
-    memcpy(address, s->address, sizeof(address));
+    joycon2_t old = *s;
     memset(s, 0, sizeof(*s));
-    memcpy(s->address, address, sizeof(address));
+    s->left = old.left;
+    s->upright = old.upright;
+    memcpy(s->address, old.address, sizeof(s->address));
     s->reports_on = true;
     s->feature_mask = ALL_FEATURES;
     s->features = ALL_FEATURES;
@@ -510,8 +591,17 @@ void joycon2_connect(joycon2_t* s)
 
 void joycon2_init(joycon2_t* s, const uint8_t address[6])
 {
+    s->left = false;
+    s->upright = false;
     memcpy(s->address, address, 6);
     joycon2_connect(s);
+}
+
+void joycon2_init_half(joycon2_t* s, const uint8_t address[6], bool left)
+{
+    joycon2_init(s, address);
+    s->left = left;
+    s->upright = true;
 }
 
 bool joycon2_mouse_wanted(const joycon2_t* s)

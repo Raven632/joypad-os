@@ -1,0 +1,329 @@
+// joycon2_pair_mode.c - both halves of a pair of Joy-Con 2, the right one with its mouse
+// SPDX-License-Identifier: Apache-2.0
+//
+// Only for builds with CONFIG_JOYCON2_PAIR. The console sees a hub with two controllers in it
+// (hub/hub_usb.c). TinyUSB's device side does not run: core 1 has the USB controller
+// (hub/hub_sie.c).
+
+#include "../usbd_mode.h"
+#include "../usbd.h"
+#include "descriptors/joycon2_descriptors.h"
+#include "hub/hub_usb.h"
+#include "joycon2/joycon2_proto.h"
+#include "joycon2/switch_pad_mouse.h"
+#include "switch_pro/switch_pro_proto.h"
+#include "switch_pro/switch_pad_scroll.h"
+#include "switch_pro/switch_back.h"
+#include "platform/platform.h"
+#include "core/buttons.h"
+#include "core/services/leds/leds.h"
+#include "core/services/storage/flash.h"
+#include <string.h>
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+#include "pico/bootrom.h"
+#include <stdio.h>
+#endif
+
+typedef struct {
+    joycon2_t joycon;
+    uint8_t   reply[JOYCON2_REPLY_MAX];
+    uint16_t  reply_len;  // 0 = nothing to send
+    bool      talked;
+} half_t;
+static half_t halves[HUB_SLOTS];  // the one of the hub is not used
+
+static uint32_t buttons_now;
+static uint8_t  stick_x[HUB_SLOTS], stick_y[HUB_SLOTS];
+static switch_pad_mouse_t mouse;    // the right trackpad
+static switch_pad_scroll_t scroll;  // the left one steps through menus
+static switch_back_t back;          // the back buttons
+#define BACK_BUZZ_STRENGTH 180
+
+static uint8_t left_device[sizeof(joycon2_device_descriptor)];
+static uint8_t left_report[sizeof(joycon2_report_descriptor)];
+
+typedef enum { LIGHT_WAITING, LIGHT_TALKED, LIGHT_BOTH, LIGHT_MOUSE, LIGHT_FAILED } light_t;
+static light_t light;
+static bool connected;
+
+static void pair_init(void)
+{
+    char serial[17];
+    uint8_t address[6];
+    platform_get_serial(serial, sizeof(serial));
+    switch_pro_mac_from_serial(serial, address);
+    memset(halves, 0, sizeof(halves));
+    for (int slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
+        // The console remembers controllers by their address, so every one has its own
+        uint8_t own[6];
+        memcpy(own, address, sizeof(own));
+        own[5] ^= slot == HUB_SLOT_LEFT ? 0x08 : 0x04;
+        joycon2_init_half(&halves[slot].joycon, own, slot == HUB_SLOT_LEFT);
+        stick_x[slot] = stick_y[slot] = 128;
+    }
+    joycon2_left_descriptors(left_device, left_report);
+    memset(&mouse, 0, sizeof(mouse));
+    memset(&scroll, 0, sizeof(scroll));
+    flash_t* settings = flash_get_settings();
+    switch_back_init(&back, settings ? settings->back_buttons : NULL);
+    light = LIGHT_WAITING;
+    hub_sie_init();
+}
+
+static bool pair_is_ready(void)
+{
+    return true;
+}
+
+static void use_buttons(uint32_t buttons)
+{
+    // There is no other mode to change to: SWITCH_BACK_SWAP is left out
+    if (switch_back_update(&back, buttons, platform_time_ms()) == SWITCH_BACK_CHANGED) {
+        flash_t* settings = flash_get_settings();
+        if (settings) {
+            switch_back_store(&back, settings->back_buttons);
+            flash_save(settings);
+        }
+    }
+    buttons_now = switch_back_apply(&back, buttons);
+}
+
+// Only remembers the state: pair_task() sends it.
+static bool pair_send_report(uint8_t player_index, const input_event_t* event,
+                             const profile_output_t* profile_out, uint32_t buttons)
+{
+    (void)player_index;
+    use_buttons(buttons);
+    stick_x[HUB_SLOT_LEFT] = profile_out->left_x;
+    stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
+    stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;
+    stick_y[HUB_SLOT_RIGHT] = profile_out->right_y;
+    switch_pad_mouse_touch(&mouse, platform_time_us(), event->has_touch && event->touch[1].active,
+                           event->has_touch && event->touch[1].clicked,
+                           event->touch[1].x, event->touch[1].y);
+    switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
+                            event->has_touch && event->touch[0].clicked,
+                            event->touch[0].x, event->touch[0].y);
+    return true;
+}
+
+// Only the answers to the back buttons: the console's vibration is not passed on yet.
+static bool pair_get_feedback(output_feedback_t* fb)
+{
+    fb->rumble_left = fb->rumble_right = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
+    fb->dirty = true;
+    return true;
+}
+
+static void update_light(void)
+{
+    const half_t* right = &halves[HUB_SLOT_RIGHT];
+    const half_t* left = &halves[HUB_SLOT_LEFT];
+    light_t next = LIGHT_WAITING;
+    if (hub_sie_failed()) next = LIGHT_FAILED;
+    else if (right->joycon.reports_on && left->joycon.reports_on) next = joycon2_mouse_wanted(&right->joycon) ? LIGHT_MOUSE : LIGHT_BOTH;
+    else if (right->talked || left->talked) next = LIGHT_TALKED;
+    if (next == light) return;
+    light = next;
+
+    uint8_t r, g, b;
+    switch (next) {
+        case LIGHT_TALKED: leds_set_color(64, 24, 0); break;  // orange: knows one half at least
+        case LIGHT_BOTH:   leds_set_color(0, 0, 64); break;   // blue: both work
+        case LIGHT_MOUSE:  leds_set_color(0, 64, 0); break;   // green: with the mouse
+        case LIGHT_FAILED: leds_set_color(64, 0, 0); break;   // red: core 1 does not follow
+        default:
+            usbd_get_mode_color(USB_OUTPUT_MODE_JOYCON2, &r, &g, &b);
+            leds_set_color(r, g, b);
+            break;
+    }
+}
+
+static void send_reply(uint8_t slot)
+{
+    half_t* h = &halves[slot];
+    if (h->reply_len && hub_usb_send(slot, HUB_EP2_IN, h->reply, h->reply_len)) h->reply_len = 0;
+}
+
+static void send_report(uint8_t slot)
+{
+    if (!halves[slot].joycon.reports_on || !hub_usb_can_send(slot, HUB_EP1_IN)) return;
+    uint32_t now_us = platform_time_us();
+    joycon2_input_t now = { .buttons = buttons_now, .x = stick_x[slot], .y = stick_y[slot] };
+    if (slot == HUB_SLOT_LEFT) {
+        now.buttons = switch_pad_scroll_apply(&scroll, now_us, now.buttons);
+    } else {
+        now.on_surface = switch_pad_mouse_take(&mouse, now_us, &now.dx, &now.dy);
+        if (mouse.clicked) now.buttons |= JP_BUTTON_R1;  // the left button of the mouse
+    }
+    uint8_t report[1 + JOYCON2_REPORT_LEN];
+    report[0] = slot == HUB_SLOT_LEFT ? JOYCON2_REPORT_ID_LEFT : JOYCON2_REPORT_ID;
+    joycon2_report(&halves[slot].joycon, &now, now_us, &report[1]);
+    hub_usb_send(slot, HUB_EP1_IN, report, sizeof(report));
+}
+
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+// For the first tests at a PC: back to the bootloader when nobody talks to the board for long
+#define TRIAL_MS 20000
+static void trial_task(void)
+{
+    static uint32_t since_ms;
+    uint32_t now_ms = platform_time_ms();
+    if (!since_ms || hub_usb_configured(HUB_SLOT_RIGHT)) since_ms = now_ms;
+    if (now_ms - since_ms > TRIAL_MS) reset_usb_boot(0, 0);
+}
+#endif
+
+static void pair_task(void)
+{
+    if (!connected) {
+        if (!hub_sie_running()) return;
+        hub_usb_init();
+        hub_sie_connect();
+        connected = true;
+    }
+    use_buttons(back.before);  // time passes, too
+    update_light();
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+    trial_task();
+#endif
+
+    uint32_t now_us = platform_time_us();
+    hub_event_t event;
+    while (hub_sie_event(&event)) hub_usb_event(&event, now_us);
+    hub_usb_task(now_us);
+    for (uint8_t slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
+        send_reply(slot);
+        send_report(slot);
+    }
+}
+
+// ============================================================================
+// WHAT THE HUB ASKS FOR
+// ============================================================================
+
+void hub_usb_configured_cb(uint8_t slot)
+{
+    joycon2_connect(&halves[slot].joycon);
+    halves[slot].reply_len = 0;
+    halves[slot].talked = false;
+}
+
+void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len)
+{
+    if (channel != HUB_EP2_OUT) return;  // vibration
+    half_t* h = &halves[slot];
+    uint8_t reply[JOYCON2_REPLY_MAX];
+    uint16_t answered = joycon2_command(&h->joycon, data, len, reply);
+    if (!answered) return;
+    memcpy(h->reply, reply, answered);
+    h->reply_len = answered;
+    h->talked = true;
+}
+
+uint16_t hub_usb_request_cb(uint8_t slot, uint8_t request, uint8_t out[HUB_PACKET])
+{
+    return joycon2_request(&halves[slot].joycon, request, out);
+}
+
+bool hub_usb_accept_cb(uint8_t slot, uint8_t request)
+{
+    (void)slot;
+    return request == JOYCON2_REQUEST_SET_MAX_LEN;
+}
+
+static const char* text_of(uint8_t slot, uint8_t index)
+{
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+    if (index == 0xE1) reset_usb_boot(0, 0);
+    if (index == 0xE0) {
+        static char text[64];
+        const volatile hub_sie_stats_t* s = &hub_sie_stats;
+        // Phase, switches, too late, slowest, work, frame, unknown packets, tokens for each device
+        snprintf(text, sizeof(text), "p%u:%u-%u s%lu L%lu %lu w%lu f%lu ?%lu %lu/%lu/%lu", s->phase, s->first_phase, s->last_phase,
+                 (unsigned long)s->switches, (unsigned long)s->late, (unsigned long)s->slowest,
+                 (unsigned long)s->longest_work, (unsigned long)s->longest_frame, (unsigned long)s->unknown,
+                 (unsigned long)s->tokens[0], (unsigned long)s->tokens[1], (unsigned long)s->tokens[2]);
+        return text;
+    }
+#endif
+    if (index == 0xEE) return "MSFT100\x01";
+    if (index < 1 || index > sizeof(joycon2_strings) / sizeof(joycon2_strings[0])) return NULL;
+    if (slot == HUB_SLOT_LEFT && index == JOYCON2_NAME_STRING) return JOYCON2_NAME_LEFT;
+    return joycon2_strings[index - 1];
+}
+
+const uint8_t* hub_usb_descriptor_cb(uint8_t slot, uint8_t type, uint8_t index, uint16_t* len)
+{
+    static uint8_t desc[HUB_CONTROL_MAX];
+    bool left = slot == HUB_SLOT_LEFT;
+    if (type == 3) {
+        uint8_t size = 2;
+        if (index == 0) {
+            for (unsigned i = 0; i < sizeof(joycon2_languages) / sizeof(joycon2_languages[0]); i++) {
+                desc[size++] = (uint8_t)joycon2_languages[i];
+                desc[size++] = (uint8_t)(joycon2_languages[i] >> 8);
+            }
+        } else {
+            const char* text = text_of(slot, index);
+            if (!text) return NULL;
+            for (; *text && size + 2u <= sizeof(desc); text++) {
+                desc[size++] = (uint8_t)*text;
+                desc[size++] = 0;
+            }
+        }
+        desc[0] = size;
+        desc[1] = 3;
+        *len = size;
+        return desc;
+    }
+    if (type != 0x22 && index != 0) return NULL;
+    switch (type) {
+        case 1:
+            *len = sizeof(joycon2_device_descriptor);
+            return left ? left_device : joycon2_device_descriptor;
+        case 2:
+            *len = sizeof(joycon2_config_descriptor);
+            return joycon2_config_descriptor;
+        case 6:
+            *len = sizeof(joycon2_device_qualifier);
+            return joycon2_device_qualifier;
+        case 0x22:
+            *len = sizeof(joycon2_report_descriptor);
+            return left ? left_report : joycon2_report_descriptor;
+        default:
+            return NULL;
+    }
+}
+
+// ============================================================================
+// MODE
+// ============================================================================
+
+static const uint8_t* pair_get_device_descriptor(void)
+{
+    return joycon2_device_descriptor;
+}
+
+static const uint8_t* pair_get_config_descriptor(void)
+{
+    return joycon2_config_descriptor;
+}
+
+static const uint8_t* pair_get_report_descriptor(void)
+{
+    return joycon2_report_descriptor;
+}
+
+const usbd_mode_t joycon2_pair_mode = {
+    .name = "Joy-Con 2 pair",
+    .mode = USB_OUTPUT_MODE_JOYCON2,
+    .get_device_descriptor = pair_get_device_descriptor,
+    .get_config_descriptor = pair_get_config_descriptor,
+    .get_report_descriptor = pair_get_report_descriptor,
+    .init = pair_init,
+    .send_report = pair_send_report,
+    .is_ready = pair_is_ready,
+    .get_feedback = pair_get_feedback,
+    .task = pair_task,
+};

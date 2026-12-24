@@ -82,6 +82,7 @@ extern const usbd_mode_t xinput_mode;
 extern const usbd_mode_t switch_mode;
 extern const usbd_mode_t switch_pro_mode;
 extern const usbd_mode_t joycon2_mode;
+extern const usbd_mode_t joycon2_pair_mode;  // only in builds with CONFIG_JOYCON2_PAIR
 // Joy-Con 2: strings, device qualifier and requests to the device itself
 uint16_t const* joycon2_mode_get_string(uint8_t index);
 uint8_t const* joycon2_mode_get_device_qualifier(void);

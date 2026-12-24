@@ -18,6 +18,11 @@
 #if defined(CONFIG_JOYBUS_BRIDGE) || defined(JOYPAD_USB_FAST_CLOCK)
 #include "hardware/clocks.h"  // set_sys_clock_khz — see clock policy in usbd_init
 #endif
+#ifdef CONFIG_JOYCON2_PAIR
+#include "hardware/clocks.h"
+#include "hardware/vreg.h"
+#include "hub/hub_sie.h"
+#endif
 #include "descriptors/hid_descriptors.h"
 #include "descriptors/sinput_descriptors.h"
 #include "descriptors/xbox_og_descriptors.h"
@@ -149,7 +154,11 @@ void usbd_register_modes(void)
 #endif
     usbd_modes[USB_OUTPUT_MODE_SWITCH] = &switch_mode;
     usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO] = &switch_pro_mode;
+#ifdef CONFIG_JOYCON2_PAIR
+    usbd_modes[USB_OUTPUT_MODE_JOYCON2] = &joycon2_pair_mode;
+#else
     usbd_modes[USB_OUTPUT_MODE_JOYCON2] = &joycon2_mode;
+#endif
     usbd_modes[USB_OUTPUT_MODE_PS3] = &ps3_mode;
     usbd_modes[USB_OUTPUT_MODE_PSCLASSIC] = &psclassic_mode;
     usbd_modes[USB_OUTPUT_MODE_PS4] = &ps4_mode;
@@ -348,6 +357,9 @@ bool usbd_set_mode(usb_output_mode_t mode)
     if (mode >= USB_OUTPUT_MODE_COUNT) {
         return false;
     }
+#ifdef CONFIG_JOYCON2_PAIR
+    return false;  // there is only one
+#endif
 
 #ifdef CONFIG_NGC
     // GameCube config mode: CDC-only, no mode switching allowed
@@ -447,7 +459,7 @@ static uint32_t swap_since_ms;
 
 void usbd_swap_mode(usb_output_mode_t mode)
 {
-#ifndef PLATFORM_CH32  // cannot come back without a restart, see usbd_set_mode()
+#if !defined(PLATFORM_CH32) && !defined(CONFIG_JOYCON2_PAIR)  // cannot come back without a restart, see usbd_set_mode()
     if (swap_to != USB_OUTPUT_MODE_COUNT || mode == output_mode) return;
     swap_to = mode;
     swap_since_ms = platform_time_ms();
@@ -592,6 +604,11 @@ void usbd_init(void)
     // and GBA replies never decode (rx=000000 timeouts).
     bool clk_ok = set_sys_clock_khz(130000, true);
     printf("[usbd] sys_clock=130MHz set: %s\n", clk_ok ? "OK" : "FAIL");
+#elif defined(CONFIG_JOYCON2_PAIR)
+    // Core 1 reads the USB wire and needs a whole number of cycles for each bit
+    vreg_set_voltage(VREG_VOLTAGE_1_15);
+    sleep_ms(2);
+    set_sys_clock_khz(HUB_CLOCK_KHZ, true);
 #elif defined(JOYPAD_USB_FAST_CLOCK)
     // USB-output controller-emulation apps run at 200 MHz — the fastest
     // build-supported clock, same value GP2040-CE uses — so PS4 local-auth
@@ -661,6 +678,9 @@ void usbd_init(void)
     // GameCube config mode: always force CDC-only (ignore flash-saved mode)
     output_mode = USB_OUTPUT_MODE_CDC;
 #endif
+#ifdef CONFIG_JOYCON2_PAIR
+    output_mode = USB_OUTPUT_MODE_JOYCON2;  // the settings keep the mode of the other firmware
+#endif
     printf("[usbd] Mode: %s\n", mode_names[output_mode]);
 
     // Build runtime config descriptors (must happen before tusb_init)
@@ -673,6 +693,7 @@ void usbd_init(void)
     usb_serial_str[USB_SERIAL_LEN] = '\0';
     printf("[usbd] Serial: %s\n", usb_serial_str);
 
+#ifndef CONFIG_JOYCON2_PAIR  // core 1 has the USB controller then
     // Initialize TinyUSB device stack
     tusb_rhport_init_t dev_init = {
         .role = TUSB_ROLE_DEVICE,
@@ -681,6 +702,7 @@ void usbd_init(void)
                  : TUSB_SPEED_AUTO
     };
     tusb_init(0, &dev_init);
+#endif
 
     // Initialize reports based on mode
     switch (output_mode) {
@@ -877,6 +899,11 @@ static void usbd_try_remote_wakeup(void)
 
 void usbd_task(void)
 {
+#ifdef CONFIG_JOYCON2_PAIR
+    usbd_send_report(0);
+    current_mode->task();
+    return;
+#endif
     // TinyUSB device task - runs from core0 main loop
     // On ESP32 (FreeRTOS), tud_task() blocks forever (UINT32_MAX timeout).
     // Use tud_task_ext with short timeout so the main loop keeps running.
@@ -1613,7 +1640,11 @@ const OutputInterface usbd_output_interface = {
     .target = OUTPUT_TARGET_USB_DEVICE,
     .init = usbd_init,
     .task = usbd_task,
+#ifdef CONFIG_JOYCON2_PAIR
+    .core1_task = hub_sie_core1,
+#else
     .core1_task = NULL,  // Runs from core0 task - doesn't need dedicated core
+#endif
     .get_feedback = usbd_get_feedback,
     .get_rumble = usbd_get_rumble,
     .get_player_led = NULL,
