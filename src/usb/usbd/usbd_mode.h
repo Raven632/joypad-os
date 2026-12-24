@@ -81,6 +81,12 @@ extern const usbd_mode_t xinput_mode;
 #endif
 extern const usbd_mode_t switch_mode;
 extern const usbd_mode_t switch_pro_mode;
+extern const usbd_mode_t joycon2_mode;
+// Joy-Con 2: strings, device qualifier and requests to the device itself
+uint16_t const* joycon2_mode_get_string(uint8_t index);
+uint8_t const* joycon2_mode_get_device_qualifier(void);
+uint8_t const* joycon2_mode_get_other_speed_configuration(void);
+bool tud_joycon2_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const* request);
 extern const usbd_mode_t ps3_mode;
 // PS3 auth feature report handler (called from tud_hid_set_report_cb)
 void ps3_mode_set_feature_report(uint8_t report_id, const uint8_t* buffer, uint16_t bufsize);

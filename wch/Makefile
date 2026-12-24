@@ -179,12 +179,15 @@ SRC_C += \
 	$(JOYPAD)/usb/usbd/modes/xinput_mode.c \
 	$(JOYPAD)/usb/usbd/modes/switch_mode.c \
 	$(JOYPAD)/usb/usbd/modes/switch_pro_mode.c \
+	$(JOYPAD)/usb/usbd/modes/joycon2_mode.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_pro_proto.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_hd_rumble.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_motion.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_wake.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_pad_camera.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_pad_scroll.c \
+	$(JOYPAD)/usb/usbd/joycon2/joycon2_proto.c \
+	$(JOYPAD)/usb/usbd/joycon2/switch_pad_mouse.c \
 	$(JOYPAD)/usb/usbd/modes/ps3_mode.c \
 	$(JOYPAD)/usb/usbd/modes/psclassic_mode.c \
 	$(JOYPAD)/usb/usbd/modes/pcemini_mode.c \

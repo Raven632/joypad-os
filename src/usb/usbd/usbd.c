@@ -126,6 +126,7 @@ static const char* mode_names[] = {
     [USB_OUTPUT_MODE_CDC] = "CDC Config",
     [USB_OUTPUT_MODE_GBA_LINK] = "GBA Link (Dolphin)",
     [USB_OUTPUT_MODE_SWITCH_PRO] = "Switch Pro",
+    [USB_OUTPUT_MODE_JOYCON2] = "Joy-Con 2",
 };
 
 // ============================================================================
@@ -148,6 +149,7 @@ void usbd_register_modes(void)
 #endif
     usbd_modes[USB_OUTPUT_MODE_SWITCH] = &switch_mode;
     usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO] = &switch_pro_mode;
+    usbd_modes[USB_OUTPUT_MODE_JOYCON2] = &joycon2_mode;
     usbd_modes[USB_OUTPUT_MODE_PS3] = &ps3_mode;
     usbd_modes[USB_OUTPUT_MODE_PSCLASSIC] = &psclassic_mode;
     usbd_modes[USB_OUTPUT_MODE_PS4] = &ps4_mode;
@@ -364,6 +366,7 @@ bool usbd_set_mode(usb_output_mode_t mode)
         mode != USB_OUTPUT_MODE_PS4 &&
         mode != USB_OUTPUT_MODE_SWITCH &&
         mode != USB_OUTPUT_MODE_SWITCH_PRO &&
+        mode != USB_OUTPUT_MODE_JOYCON2 &&
         mode != USB_OUTPUT_MODE_PSCLASSIC &&
         mode != USB_OUTPUT_MODE_XBONE &&
         mode != USB_OUTPUT_MODE_XAC &&
@@ -463,6 +466,8 @@ void usbd_get_mode_color(usb_output_mode_t mode, uint8_t *r, uint8_t *g, uint8_t
             *r = 64; *g = 0; *b = 0; break;      // red
         case USB_OUTPUT_MODE_SWITCH_PRO:
             *r = 40; *g = 0; *b = 40; break;     // magenta
+        case USB_OUTPUT_MODE_JOYCON2:
+            *r = 0; *g = 40; *b = 40; break;     // cyan
         case USB_OUTPUT_MODE_KEYBOARD_MOUSE:
             *r = 64; *g = 64; *b = 0; break;     // yellow
         case USB_OUTPUT_MODE_PCEMINI:
@@ -485,7 +490,7 @@ usb_output_mode_t usbd_get_next_mode(void)
     // GameCube config mode: CDC-only, no mode cycling
     return USB_OUTPUT_MODE_CDC;
 #else
-    // Cycle through common modes: SInput → XInput → PS3 → PS4 → Switch → Switch Pro → KB/Mouse → SInput
+    // Cycle through common modes: SInput → XInput → PS3 → PS4 → Switch → Switch Pro → Joy-Con 2 → KB/Mouse → SInput
     // (Skip less common: DInput, PS Classic, Xbox Original, Xbox One, XAC)
     switch (output_mode) {
         case USB_OUTPUT_MODE_SINPUT:
@@ -499,6 +504,8 @@ usb_output_mode_t usbd_get_next_mode(void)
         case USB_OUTPUT_MODE_SWITCH:
             return USB_OUTPUT_MODE_SWITCH_PRO;
         case USB_OUTPUT_MODE_SWITCH_PRO:
+            return USB_OUTPUT_MODE_JOYCON2;
+        case USB_OUTPUT_MODE_JOYCON2:
             return USB_OUTPUT_MODE_KEYBOARD_MOUSE;
         case USB_OUTPUT_MODE_KEYBOARD_MOUSE:
         default:
@@ -593,6 +600,7 @@ void usbd_init(void)
                 settings->usb_output_mode == USB_OUTPUT_MODE_PS4 ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_SWITCH ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_SWITCH_PRO ||
+                settings->usb_output_mode == USB_OUTPUT_MODE_JOYCON2 ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_PSCLASSIC ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_XBONE ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_XAC ||
@@ -670,6 +678,13 @@ void usbd_init(void)
             // Switch Pro mode: delegate to mode interface
             if (usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO] && usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->init) {
                 usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->init();
+            }
+            break;
+
+        case USB_OUTPUT_MODE_JOYCON2:
+            // Joy-Con 2 mode: delegate to mode interface
+            if (usbd_modes[USB_OUTPUT_MODE_JOYCON2] && usbd_modes[USB_OUTPUT_MODE_JOYCON2]->init) {
+                usbd_modes[USB_OUTPUT_MODE_JOYCON2]->init();
             }
             break;
 
@@ -881,9 +896,10 @@ void usbd_task(void)
             break;
         }
 
-        case USB_OUTPUT_MODE_SWITCH_PRO: {
-            // Switch Pro mode: take new input, then answer the host or stream the state
-            const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
+        case USB_OUTPUT_MODE_SWITCH_PRO:
+        case USB_OUTPUT_MODE_JOYCON2: {
+            // Take new input, then answer the host or stream the state
+            const usbd_mode_t* mode = usbd_modes[output_mode];
             if (mode) {
                 usbd_send_report(0);
                 if (mode->task) mode->task();
@@ -1371,6 +1387,7 @@ bool usbd_send_report(uint8_t player_index)
 #endif
         case USB_OUTPUT_MODE_SWITCH:
         case USB_OUTPUT_MODE_SWITCH_PRO:
+        case USB_OUTPUT_MODE_JOYCON2:
             return usbd_send_switch_report(player_index);
         case USB_OUTPUT_MODE_PS3:
             return usbd_send_ps3_report(player_index);
@@ -1705,6 +1722,8 @@ uint8_t const *tud_descriptor_device_cb(void)
             return (uint8_t const *)&switch_device_descriptor;
         case USB_OUTPUT_MODE_SWITCH_PRO:
             return usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->get_device_descriptor();
+        case USB_OUTPUT_MODE_JOYCON2:
+            return usbd_modes[USB_OUTPUT_MODE_JOYCON2]->get_device_descriptor();
         case USB_OUTPUT_MODE_PS3:
             return (uint8_t const *)&ps3_device_descriptor;
         case USB_OUTPUT_MODE_PSCLASSIC:
@@ -1871,6 +1890,8 @@ uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
             return switch_config_descriptor;
         case USB_OUTPUT_MODE_SWITCH_PRO:
             return usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->get_config_descriptor();
+        case USB_OUTPUT_MODE_JOYCON2:
+            return usbd_modes[USB_OUTPUT_MODE_JOYCON2]->get_config_descriptor();
         case USB_OUTPUT_MODE_PS3:
             return ps3_config_descriptor;
         case USB_OUTPUT_MODE_PSCLASSIC:
@@ -1907,6 +1928,9 @@ uint8_t const *tud_descriptor_device_qualifier_cb(void)
     if (output_mode == USB_OUTPUT_MODE_XBONE) {
         return xbone_device_qualifier;
     }
+    if (output_mode == USB_OUTPUT_MODE_JOYCON2) {
+        return joycon2_mode_get_device_qualifier();
+    }
 #ifdef PLATFORM_CH32
     // CH32 brings the USBHS device up at HIGH speed, so the host (macOS) requests
     // the device qualifier. A NULL→STALL here is contradictory for an HS device and
@@ -1929,14 +1953,20 @@ uint8_t const *tud_descriptor_device_qualifier_cb(void)
 #endif
 }
 
-#ifdef PLATFORM_CH32
-// After a valid qualifier the host requests the OTHER_SPEED_CONFIGURATION. The
-// device behaves identically at FS, so report the active config descriptor.
+// After a valid qualifier the host may request the OTHER_SPEED_CONFIGURATION.
 uint8_t const *tud_descriptor_other_speed_configuration_cb(uint8_t index)
 {
+    if (output_mode == USB_OUTPUT_MODE_JOYCON2) {
+        return joycon2_mode_get_other_speed_configuration();
+    }
+#ifdef PLATFORM_CH32
+    // The device behaves identically at FS, so report the active config descriptor.
     return tud_descriptor_configuration_cb(index);
-}
+#else
+    (void)index;
+    return NULL;
 #endif
+}
 
 // ============================================================================
 // STRING DESCRIPTORS
@@ -1957,6 +1987,11 @@ enum {
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void)langid;
+
+    // Joy-Con 2 has more strings and languages than the others
+    if (output_mode == USB_OUTPUT_MODE_JOYCON2) {
+        return joycon2_mode_get_string(index);
+    }
 
     // Xbox OG has no string descriptors
     if (output_mode == USB_OUTPUT_MODE_XBOX_ORIGINAL) {
@@ -2163,6 +2198,9 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t itf)
     if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
         return usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO]->get_report_descriptor();
     }
+    if (output_mode == USB_OUTPUT_MODE_JOYCON2) {
+        return usbd_modes[USB_OUTPUT_MODE_JOYCON2]->get_report_descriptor();
+    }
     if (output_mode == USB_OUTPUT_MODE_PS3) {
         return ps3_report_descriptor;
     }
@@ -2202,8 +2240,8 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
         return 0;
     }
 
-    // A Pro Controller answers through its input reports only
-    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
+    // A Pro Controller and a Joy-Con 2 answer through other ways only
+    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO || output_mode == USB_OUTPUT_MODE_JOYCON2) {
         return 0;
     }
 
@@ -2243,9 +2281,9 @@ __attribute__((weak)) void app_on_console_shutdown(void)
 
 void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer, uint16_t bufsize)
 {
-    // Switch Pro: the console sends these all the time, so no log line here
-    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) {
-        const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
+    // The console sends these all the time, so no log line here
+    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO || output_mode == USB_OUTPUT_MODE_JOYCON2) {
+        const usbd_mode_t* mode = usbd_modes[output_mode];
         if (report_type == HID_REPORT_TYPE_OUTPUT && mode && mode->handle_output) {
             mode->handle_output(report_id, buffer, bufsize);
         }
@@ -2344,6 +2382,11 @@ usbd_class_driver_t const* usbd_app_driver_get_cb(uint8_t* driver_count)
             return tud_xinput_class_driver();
 #endif
 
+        case USB_OUTPUT_MODE_JOYCON2:
+            // Only its second interface, the first one is an ordinary HID interface
+            *driver_count = 1;
+            return usbd_modes[USB_OUTPUT_MODE_JOYCON2]->get_class_driver();
+
         case USB_OUTPUT_MODE_XBONE: {
             const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_XBONE];
             if (mode && mode->get_class_driver) {
@@ -2379,6 +2422,9 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
 {
     if (output_mode == USB_OUTPUT_MODE_XBONE) {
         return tud_xbone_vendor_control_xfer_cb(rhport, stage, request);
+    }
+    if (output_mode == USB_OUTPUT_MODE_JOYCON2) {
+        return tud_joycon2_vendor_control_xfer_cb(rhport, stage, request);
     }
     if (output_mode == USB_OUTPUT_MODE_XINPUT) {
         return tud_xinput_vendor_control_xfer_cb(rhport, stage, request);

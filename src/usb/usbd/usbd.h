@@ -34,6 +34,7 @@ typedef enum {
     USB_OUTPUT_MODE_CDC,                // CDC-only (serial config, no HID)
     USB_OUTPUT_MODE_GBA_LINK,           // GBA Link Cable bridge for Dolphin (USB vendor)
     USB_OUTPUT_MODE_SWITCH_PRO,         // Nintendo Switch Pro Controller
+    USB_OUTPUT_MODE_JOYCON2,            // Nintendo Joy-Con 2 (R) with its mouse
     USB_OUTPUT_MODE_COUNT
 } usb_output_mode_t;
 
