@@ -71,13 +71,16 @@ static inline void sc2_rumble_payload(uint8_t left, uint8_t right, uint8_t p[SC2
 #define SC2_BUTTON_STEAM 0x00010000u
 #define SC2_OFF_BUTTONS  (SC2_BUTTON_Y | SC2_BUTTON_STEAM)
 #define SC2_OFF_HOLD_MS  500   // not by accident
-#define SC2_OFF_QUIET_MS 3000  // nothing else is sent then. If it is still on after that, it did not listen
+#define SC2_OFF_AGAIN_MS 100   // the radio link may lose a command, so it is repeated while the controller talks
+#define SC2_OFF_GONE_MS  300   // silent for so long: it is off
+#define SC2_OFF_QUIET_MS 3000  // nothing else is sent then. If it is still on after that, it does not listen
 
 typedef struct {
     bool     held;       // both, since since_ms
-    bool     sent;       // the command, at sent_ms
+    bool     sent;       // the command: first at sent_ms, last at again_ms
     uint32_t since_ms;
-    uint32_t sent_ms;
+    uint32_t sent_ms, again_ms;
+    uint32_t seen_ms;    // the last state report
     uint32_t hidden;     // of the two, from the host, each until it is let go
 } sc2_off_t;
 
@@ -85,6 +88,8 @@ typedef struct {
 static inline uint32_t sc2_off_buttons(sc2_off_t* off, uint32_t bits, uint32_t now_ms)
 {
     bool both = (bits & SC2_OFF_BUTTONS) == SC2_OFF_BUTTONS;
+    if (off->sent && now_ms - off->seen_ms >= SC2_OFF_GONE_MS) *off = (sc2_off_t){ 0 };  // it is on again
+    off->seen_ms = now_ms;
     if (both && !off->held) {
         off->since_ms = now_ms;
         off->sent = false;
@@ -95,16 +100,19 @@ static inline uint32_t sc2_off_buttons(sc2_off_t* off, uint32_t bits, uint32_t n
     return bits & ~off->hidden;
 }
 
-// Whether the command has to go out now: until sc2_off_sent()
+// Whether the command has to go out now: call sc2_off_sent() when it is on its way
 static inline bool sc2_off_due(const sc2_off_t* off, uint32_t now_ms)
 {
-    return off->held && !off->sent && now_ms - off->since_ms >= SC2_OFF_HOLD_MS;
+    if (!off->sent) return off->held && now_ms - off->since_ms >= SC2_OFF_HOLD_MS;
+    return now_ms - off->sent_ms < SC2_OFF_QUIET_MS && now_ms - off->again_ms >= SC2_OFF_AGAIN_MS &&
+           now_ms - off->seen_ms < SC2_OFF_AGAIN_MS;
 }
 
 static inline void sc2_off_sent(sc2_off_t* off, uint32_t now_ms)
 {
+    if (!off->sent) off->sent_ms = now_ms;
     off->sent = true;
-    off->sent_ms = now_ms;
+    off->again_ms = now_ms;
 }
 
 static inline bool sc2_off_quiet(const sc2_off_t* off, uint32_t now_ms)

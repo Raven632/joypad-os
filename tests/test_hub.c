@@ -368,6 +368,14 @@ static void enumerate_hub(uint8_t address)
     CHECK(control(address, 0x80, 8, 0, 0, 1, data) == 1 && data[0] == 1);
     CHECK(control(address, 0xA0, 6, 0x2900, 0, 71, data) == 9 && data[2] == 2);
     CHECK(control(address, 0x80, 0, 0, 0, 2, data) == 2 && data[0] == 1);
+    // May it wake the host? Only a device that says so in its configuration can be asked
+    CHECK(!hub_usb_may_wake(HUB_SLOT_HUB));
+    CHECK(control(address, 0x00, 3, 1, 0, 0, data) == (HUB_CAN_WAKE ? 0 : -1));
+    CHECK(hub_usb_may_wake(HUB_SLOT_HUB) == (HUB_CAN_WAKE != 0) && !hub_usb_may_wake(HUB_SLOT_RIGHT));
+    CHECK(control(address, 0x80, 0, 0, 0, 2, data) == 2 && data[0] == (HUB_CAN_WAKE ? 3 : 1));
+    CHECK(control(address, 0x00, 3, 2, 0, 0, data) == -1);
+    CHECK(control(address, 0x00, 1, 1, 0, 0, data) == (HUB_CAN_WAKE ? 0 : -1));
+    CHECK(!hub_usb_may_wake(HUB_SLOT_HUB) && control(address, 0x80, 0, 0, 0, 2, data) == 2 && data[0] == 1);
     CHECK(control(address, 0xA0, 0, 0, 0, 4, data) == 4 && !data[0] && !data[2]);
     host[HUB_SLOT_HUB] = (host_device_t){ .address = address };
 }
@@ -649,6 +657,12 @@ static void test_unplugged(void)
     serve(EVERYTHING);
     for (int i = 0; i < 5; i++) core0();
     CHECK(!hub_usb_suspended());
+    model_status |= USB_SIE_STATUS_SUSPENDED_BITS;
+    serve(EVERYTHING);
+    core0();
+    core0();
+    CHECK(hub_usb_suspended());
+    CHECK(control(3, 0x80, 0, 0, 0, 2, data) == 2 && !hub_usb_suspended());
 
     // The host switches a port off and on
     CHECK(control(3, 0x23, 1, 8, 2, 0, NULL) == 0);

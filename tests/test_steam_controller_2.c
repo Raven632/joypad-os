@@ -41,15 +41,33 @@ static void test_off(uint32_t start)
             CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
         }
         sc2_off_sent(&off, now);
+        // Again and again while it talks, also after both have been let go
+        uint32_t commands = 1, last = now;
         for (uint32_t sent = now; now - sent < SC2_OFF_QUIET_MS; now++) {
-            CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && !sc2_off_due(&off, now) && sc2_off_quiet(&off, now));
+            CHECK(sc2_off_buttons(&off, now - sent < 40 ? BOTH : 0, now) == 0 && sc2_off_quiet(&off, now));
+            CHECK(sc2_off_due(&off, now) == (now - last >= SC2_OFF_AGAIN_MS));
+            if (!sc2_off_due(&off, now)) continue;
+            sc2_off_sent(&off, last = now);
+            commands++;
         }
-        // It did not listen: everything goes on, but only once for each time they are held
-        CHECK(!sc2_off_quiet(&off, now) && sc2_off_buttons(&off, BOTH, now + 9000) == 0 && !sc2_off_due(&off, now + 9000));
-        CHECK(sc2_off_buttons(&off, first, now + 9001) == 0);
-        CHECK(sc2_off_buttons(&off, 0, now + 9002) == 0 && sc2_off_buttons(&off, first, now + 9003) == first);
-        CHECK(sc2_off_buttons(&off, BOTH, now + 9004) == 0 && !sc2_off_due(&off, now + 9004));
-        CHECK(sc2_off_due(&off, now + 9004 + SC2_OFF_HOLD_MS));
+        CHECK(commands == SC2_OFF_QUIET_MS / SC2_OFF_AGAIN_MS);
+        // It did not listen: everything goes on
+        for (int i = 0; i < 9000; i += 4, now += 4) {
+            CHECK(sc2_off_buttons(&off, first, now) == first && !sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+        }
+        // Held once more: one more try
+        since = now;
+        CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && !sc2_off_due(&off, now));
+        while (now - since < SC2_OFF_HOLD_MS) CHECK(!sc2_off_due(&off, now) && sc2_off_buttons(&off, BOTH, ++now) == 0);
+        CHECK(sc2_off_due(&off, now));
+        sc2_off_sent(&off, now);
+
+        // Now it listens: silent, so nothing more is sent, and it can be switched on at once
+        for (int i = 1; i < 9000; i++) CHECK(!sc2_off_due(&off, now + i));
+        now += SC2_OFF_GONE_MS;
+        for (int i = 0; i < 4000; i += 4, now += 4) {
+            CHECK(sc2_off_buttons(&off, STEAM, now) == STEAM && !sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+        }
     }
 
     // Let go too early: nothing is sent, and the other one stays hidden until it is let go, too

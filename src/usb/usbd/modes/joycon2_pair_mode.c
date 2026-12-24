@@ -10,17 +10,20 @@
 #include "../motion_source.h"
 #include "descriptors/joycon2_descriptors.h"
 #include "hub/hub_usb.h"
+#include "hub/hub_diary.h"
 #include "joycon2/joycon2_proto.h"
 #include "joycon2/switch_pad_mouse.h"
 #include "switch_pro/switch_pro_proto.h"
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_back.h"
+#include "switch_pro/switch_wake.h"
 #include "platform/platform.h"
 #include "core/buttons.h"
+#include "core/router/router.h"
 #include "core/services/leds/leds.h"
 #include "core/services/storage/flash.h"
 #include <string.h>
-#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+#if defined(CONFIG_JOYCON2_PAIR_TRIAL) || defined(CONFIG_JOYCON2_PAIR_DIARY)
 #include "pico/bootrom.h"
 #include <stdio.h>
 #endif
@@ -48,9 +51,21 @@ static switch_back_t back;          // the back buttons
 static uint8_t left_device[sizeof(joycon2_device_descriptor)];
 static uint8_t left_report[sizeof(joycon2_report_descriptor)];
 
-typedef enum { LIGHT_WAITING, LIGHT_TALKED, LIGHT_BOTH, LIGHT_MOUSE, LIGHT_FAILED } light_t;
+typedef enum {
+    LIGHT_WAITING, LIGHT_TALKED, LIGHT_BOTH, LIGHT_MOUSE, LIGHT_FAILED,
+    LIGHT_ASLEEP, LIGHT_CALLING, LIGHT_PAUSE, LIGHT_NOT_HEARD,
+} light_t;
 static light_t light;
 static bool connected;
+
+static switch_wake_t wake;
+static bool calling;           // trying to wake the host
+static uint32_t calling_ms;
+static uint32_t active_ms;     // when the host was last there
+#define ASLEEP_MS    1000      // a reset of the bus is no sleep
+#define BLINK_MS     150
+#define NOT_HEARD_MS 10000     // the signal has 5 s, the return to the bus as well
+#define RESULT_MS    4000
 
 static void pair_init(void)
 {
@@ -73,6 +88,11 @@ static void pair_init(void)
     flash_t* settings = flash_get_settings();
     switch_back_init(&back, settings ? settings->back_buttons : NULL);
     light = LIGHT_WAITING;
+    switch_wake_init(&wake, router_controllers_on_count());
+    calling = false;
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    hub_diary_init();
+#endif
     hub_sie_init();
 }
 
@@ -167,12 +187,62 @@ static bool pair_get_feedback(output_feedback_t* fb)
     return true;
 }
 
+static bool host_active(void)
+{
+    uint32_t now = platform_time_ms();
+    if (hub_usb_configured(HUB_SLOT_HUB) && !hub_usb_suspended()) active_ms = now;
+    return active_ms && now - active_ms < ASLEEP_MS;
+}
+
+// A short press of Home or a controller that has just been switched on wakes the host: first
+// the signal for a sleeping bus, then the pair leaves the bus and comes back.
+static void wake_host(void)
+{
+    uint32_t now = platform_time_ms();
+    bool active = host_active(), home = (buttons_now & JP_BUTTON_A1) != 0;
+    if (active) calling = false;
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    static bool home_before;
+    if (home != home_before) hub_diary('H', active, &home, 1);
+    home_before = home;
+#endif
+    switch (switch_wake_update(&wake, active, home, router_controllers_on_count(), now)) {
+        case SWITCH_WAKE_RESUME:
+            hub_diary('r', hub_usb_suspended(), (&(uint8_t[3]){ hub_usb_may_wake(0), hub_usb_may_wake(1), hub_usb_may_wake(2) }), 3);
+            calling = true;
+            calling_ms = now;
+            if (hub_usb_suspended()) hub_sie_resume();
+            else switch_wake_refused(&wake, now);
+            break;
+        case SWITCH_WAKE_DISCONNECT:
+            hub_diary('d', 0, NULL, 0);
+            hub_sie_disconnect();
+            hub_usb_init();
+            break;
+        case SWITCH_WAKE_CONNECT:
+            hub_diary('c', 0, NULL, 0);
+            hub_sie_connect();
+            break;
+        default:
+            break;
+    }
+}
+
+static light_t light_of_sleep(void)
+{
+    uint32_t since = platform_time_ms() - calling_ms;
+    if (!calling || since >= NOT_HEARD_MS + RESULT_MS) return LIGHT_ASLEEP;
+    if (since >= NOT_HEARD_MS) return LIGHT_NOT_HEARD;
+    return since / BLINK_MS & 1 ? LIGHT_PAUSE : LIGHT_CALLING;
+}
+
 static void update_light(void)
 {
     const half_t* right = &halves[HUB_SLOT_RIGHT];
     const half_t* left = &halves[HUB_SLOT_LEFT];
     light_t next = LIGHT_WAITING;
     if (hub_sie_failed()) next = LIGHT_FAILED;
+    else if (wake.host_seen && !host_active()) next = light_of_sleep();
     else if (right->joycon.reports_on && left->joycon.reports_on) next = joycon2_mouse_wanted(&right->joycon) ? LIGHT_MOUSE : LIGHT_BOTH;
     else if (right->talked || left->talked) next = LIGHT_TALKED;
     if (next == light) return;
@@ -183,7 +253,11 @@ static void update_light(void)
         case LIGHT_TALKED: leds_set_color(64, 24, 0); break;  // orange: knows one half at least
         case LIGHT_BOTH:   leds_set_color(0, 0, 64); break;   // blue: both work
         case LIGHT_MOUSE:  leds_set_color(0, 64, 0); break;   // green: with the mouse
-        case LIGHT_FAILED: leds_set_color(64, 0, 0); break;   // red: core 1 does not follow
+        case LIGHT_FAILED:                                    // red: core 1 does not follow,
+        case LIGHT_NOT_HEARD: leds_set_color(64, 0, 0); break;  // or the host does not wake up
+        case LIGHT_ASLEEP:                                    // white: the host sleeps,
+        case LIGHT_CALLING: leds_set_color(24, 24, 24); break;  // blinking: we try to wake it
+        case LIGHT_PAUSE:  leds_set_color(0, 0, 0); break;
         default:
             usbd_get_mode_color(USB_OUTPUT_MODE_JOYCON2, &r, &g, &b);
             leds_set_color(r, g, b);
@@ -243,6 +317,10 @@ static void trial_task(void)
 }
 #endif
 
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+static bool leave_once;
+#endif
+
 static void pair_task(void)
 {
     if (!connected) {
@@ -252,7 +330,18 @@ static void pair_task(void)
         connected = true;
     }
     use_buttons(back.before);  // time passes, too
+    wake_host();
     update_light();
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    hub_diary_task(host_active());
+    if (leave_once) {  // asked by a PC, to try the way back without a sleeping host
+        leave_once = false;
+        hub_sie_disconnect();
+        hub_usb_init();
+        platform_sleep_ms(250);
+        hub_sie_connect();
+    }
+#endif
 #ifdef CONFIG_JOYCON2_PAIR_TRIAL
     trial_task();
 #endif
@@ -283,6 +372,7 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
     half_t* h = &halves[slot];
     if (channel == HUB_EP1_OUT) joycon2_output(&h->joycon, data, len, platform_time_us());
     if (channel != HUB_EP2_OUT) return;
+    hub_diary('C', slot, data, len && data[0] == 0x15 ? 4 : (uint8_t)(len < HUB_DIARY_DATA ? len : HUB_DIARY_DATA));  // 0x15 has keys
     uint8_t reply[JOYCON2_REPLY_MAX];
     uint16_t answered = joycon2_command(&h->joycon, data, len, reply);
     if (!answered) return;
@@ -304,6 +394,12 @@ bool hub_usb_accept_cb(uint8_t slot, uint8_t request)
 
 static const char* text_of(uint8_t slot, uint8_t index)
 {
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    if (index == 0xE1) reset_usb_boot(0, 0);
+    if (index == 0xE6) leave_once = true;
+    const char* line = hub_diary_text(index);
+    if (line) return line;
+#endif
 #ifdef CONFIG_JOYCON2_PAIR_TRIAL
     if (index == 0xE1) reset_usb_boot(0, 0);
     const volatile hub_sie_stats_t* s = &hub_sie_stats;
@@ -396,7 +492,9 @@ const uint8_t* hub_usb_descriptor_cb(uint8_t slot, uint8_t type, uint8_t index, 
             return left ? left_device : joycon2_device_descriptor;
         case 2:
             *len = sizeof(joycon2_config_descriptor);
-            return joycon2_config_descriptor;
+            memcpy(desc, joycon2_config_descriptor, sizeof(joycon2_config_descriptor));
+            desc[7] |= HUB_CAN_WAKE;
+            return desc;
         case 6:
             *len = sizeof(joycon2_device_qualifier);
             return joycon2_device_qualifier;

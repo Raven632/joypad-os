@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 
 #include "hub_usb.h"
+#include "hub_diary.h"
 #include <string.h>
 
 #define PORTS (HUB_SLOTS - 1)  // port n (from 1) belongs to slot n
@@ -18,7 +19,7 @@ static const uint8_t hub_device[18] = {
     0x01,
 };
 static const uint8_t hub_config[25] = {
-    0x09, 0x02, 25, 0x00, 0x01, 0x01, 0x00, 0xC0, 0xFA,  // self-powered, 500 mA
+    0x09, 0x02, 25, 0x00, 0x01, 0x01, 0x00, 0xC0 | HUB_CAN_WAKE, 0xFA,  // self-powered, 500 mA
     0x09, 0x04, 0x00, 0x00, 0x01, 0x09, 0x00, 0x00, 0x00,
     0x07, 0x05, 0x80 | HUB_CHANGE_ENDPOINT, 0x03, 0x01, 0x00, 0x0C,
 };
@@ -68,6 +69,7 @@ typedef struct {
 
 typedef struct {
     uint8_t configuration, idle, protocol;
+    bool may_wake;
     control_t control;
     pipe_t pipe[HUB_CHANNELS];
 } device_t;
@@ -373,7 +375,12 @@ static bool standard_request(uint8_t slot)
     if (to == 0) {
         switch (c->request) {
             case 0:  // GET_STATUS: self-powered
-                return in && reply_word(slot, 1, 2);
+                return in && reply_word(slot, d->may_wake ? 3 : 1, 2);
+            case 1:  // CLEAR_FEATURE and SET_FEATURE: may it wake the host?
+            case 3:
+                if (in || c->value != 1 || c->length || !HUB_CAN_WAKE) return false;
+                d->may_wake = c->request == 3;
+                return accept(slot);
             case 5:  // SET_ADDRESS, valid after this transfer
                 if (in || c->length || c->value > 127) return false;
                 c->new_address = (uint8_t)c->value;
@@ -559,6 +566,11 @@ void hub_usb_init(void)
 
 void hub_usb_event(const hub_event_t* event, uint32_t now_us)
 {
+    if (event->type != HUB_EVENT_DONE) {
+        static const char kind[] = { [HUB_EVENT_RESET] = 'R', [HUB_EVENT_SETUP] = 'S', [HUB_EVENT_SUSPEND] = 'Z', [HUB_EVENT_RESUME] = 'W' };
+        (void)kind;
+        hub_diary(kind[event->type], event->slot, event->data, event->type == HUB_EVENT_SETUP ? 8 : 0);
+    }
     event_us = now_us;
     switch (event->type) {
         case HUB_EVENT_RESET:
@@ -566,6 +578,7 @@ void hub_usb_event(const hub_event_t* event, uint32_t now_us)
             hub_sie_route(address, 0);
             break;
         case HUB_EVENT_SETUP:
+            suspended = false;  // whoever asks is awake, also when the signal came from us
             setup(event->slot, event->data);
             break;
         case HUB_EVENT_DONE:
@@ -589,4 +602,9 @@ bool hub_usb_configured(uint8_t slot)
 bool hub_usb_suspended(void)
 {
     return suspended;
+}
+
+bool hub_usb_may_wake(uint8_t slot)
+{
+    return devices[slot].may_wake;
 }

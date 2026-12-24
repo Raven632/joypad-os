@@ -28,6 +28,7 @@
 #include "core/services/players/manager.h"
 #include "usb/usbh/hid/hid_registry.h"  // device_interfaces[], CONTROLLER_KEYBOARD/MOUSE
 #include "platform/platform.h"          // platform_time_ms (lizard heartbeat)
+#include "../../../../../usbd/hub/hub_diary.h"
 #include "tusb.h"
 #include <stdio.h>
 #include <string.h>
@@ -129,6 +130,7 @@ static void sc2_disable_lizard(uint8_t dev_addr, uint8_t instance) {
 static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
     memset(&off_wish[dev_addr][instance], 0, sizeof(sc2_off_t));
     if (!has_input[dev_addr][instance]) return;  // the puck may repeat its status
+    hub_diary('G', instance, NULL, 0);
     has_input[dev_addr][instance] = false;
     prev_buttons_lo[dev_addr][instance] = 0;
     router_device_disconnected(dev_addr, (int8_t)instance);
@@ -193,7 +195,10 @@ static void sc2_task(uint8_t dev_addr, uint8_t instance,
 
     sc2_off_t* off = &off_wish[dev_addr][instance];
     if (sc2_off_due(off, now)) {
-        if (sc2_switch_off(dev_addr, instance)) sc2_off_sent(off, now);
+        if (sc2_switch_off(dev_addr, instance)) {
+            hub_diary('O', instance, NULL, 0);
+            sc2_off_sent(off, now);
+        }
         return;
     }
     if (sc2_off_quiet(off, now)) return;
@@ -293,7 +298,10 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
     // A cable keeps the controller powered, so only a wireless one can be switched off
     uint16_t vid = 0, pid = 0;
     if (tuh_vid_pid_get(dev_addr, &vid, &pid) && pid == SC2_PID_PUCK) {
-        uint32_t seen = sc2_off_buttons(&off_wish[dev_addr][instance], sc2_button_bits(report), platform_time_ms());
+        sc2_off_t* off = &off_wish[dev_addr][instance];
+        bool held = off->held;
+        uint32_t seen = sc2_off_buttons(off, sc2_button_bits(report), platform_time_ms());
+        if (off->held != held) hub_diary('K', instance, &off->held, 1);
         if (!(seen & SC2_BUTTON_Y)) buttons &= ~(uint32_t)JP_BUTTON_B4;
         if (!(seen & SC2_BUTTON_STEAM)) buttons &= ~(uint32_t)JP_BUTTON_A1;
     }
@@ -358,7 +366,10 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         },
     };
     router_submit_input(&event);
-    if (!has_input[dev_addr][instance]) router_note_controller_on();
+    if (!has_input[dev_addr][instance]) {
+        hub_diary('N', instance, NULL, 0);
+        router_note_controller_on();
+    }
     has_input[dev_addr][instance] = true;
 
     prev_buttons_lo[dev_addr][instance] = (uint8_t)(buttons & 0xFF);

@@ -779,6 +779,17 @@ void hub_sie_connect(void)
     hw_set_bits(&usb_hw->phy_direct, USB_USBPHY_DIRECT_DP_PULLUP_EN_BITS);
 }
 
+void hub_sie_disconnect(void)
+{
+    hw_clear_bits(&usb_hw->phy_direct, USB_USBPHY_DIRECT_DP_PULLUP_EN_BITS);
+    hw_clear_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_PULLUP_EN_BITS);
+}
+
+void hub_sie_resume(void)
+{
+    hw_set_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_RESUME_BITS);  // clears itself
+}
+
 #endif // HUB_SIE_TEST
 
 // ============================================================================

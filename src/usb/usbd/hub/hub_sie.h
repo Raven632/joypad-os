@@ -18,6 +18,16 @@
 #include <stdint.h>
 
 #define HUB_PACKET 64
+// Bit of a configuration descriptor: we are able to wake the host. The real ones do not say so
+// (ndeadly/switch2_controller_research), they use Bluetooth. A build with the diary tries it.
+#ifndef HUB_CAN_WAKE
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+#define HUB_CAN_WAKE 0x20
+#else
+#define HUB_CAN_WAKE 0
+#endif
+#endif
+
 #define HUB_CLOCK_KHZ 240000  // the system clock it needs: 20 cycles for a level
 
 // The hub's own channel for changes takes the place of EP1 IN
@@ -37,6 +47,8 @@ void hub_sie_init(void);
 void hub_sie_core1(void);        // never returns
 bool hub_sie_running(void);      // core 1 has begun. Everything below needs it.
 void hub_sie_connect(void);      // the host may see us now
+void hub_sie_disconnect(void);   // and now it does not. Afterwards hub_usb_init()
+void hub_sie_resume(void);       // wakes a suspended bus, if the host cares
 bool hub_sie_ready(void);        // the wire can be read, other devices than the hub may appear
 bool hub_sie_failed(void);
 bool hub_sie_event(hub_event_t* event);

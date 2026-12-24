@@ -1,5 +1,6 @@
 // sony_ds4.c
 #include "sony_ds4.h"
+#include "../../../../../usbd/hub/hub_diary.h"
 #include <stdio.h>
 #include "core/buttons.h"
 #include "core/router/router.h"
@@ -668,6 +669,9 @@ void tuh_hid_get_report_complete_cb(uint8_t dev_addr, uint8_t idx,
 void tuh_hid_set_report_complete_cb(uint8_t dev_addr, uint8_t idx,
                                     uint8_t report_id, uint8_t report_type,
                                     uint16_t len) {
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    if (report_id == 1 && report_type == HID_REPORT_TYPE_FEATURE) hub_diary('o', idx, &(uint8_t){ (uint8_t)len }, 1);  // 0 = failed
+#endif
     // DS3 BT address programming complete
     if (report_id == 0xF5) {
         if (len == 8) {

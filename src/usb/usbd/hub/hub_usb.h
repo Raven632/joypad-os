@@ -17,6 +17,7 @@ void hub_usb_task(uint32_t now_us);
 
 bool hub_usb_configured(uint8_t slot);
 bool hub_usb_suspended(void);
+bool hub_usb_may_wake(uint8_t slot);  // the host has allowed this one to wake it
 
 // EP1 IN and EP2 IN of a half. Longer data go out in several packets.
 bool hub_usb_can_send(uint8_t slot, uint8_t channel);
