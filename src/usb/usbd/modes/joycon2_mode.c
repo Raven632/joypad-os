@@ -5,7 +5,8 @@
 // the mouse. TinyUSB's own HID driver sends the reports; the class driver here serves the
 // bulk interface, where the console sends its commands.
 //
-// Experimental: with one controller only the right half of a pair exists.
+// The board can be only one half of a pair, so this is a guest of Switch Pro mode: a
+// combination of buttons leads here and back (switch_pro/switch_combo.h).
 
 #include "tusb.h"
 #include "device/usbd_pvt.h"
@@ -17,6 +18,7 @@
 #include "joycon2/switch_pad_mouse.h"
 #include "switch_pro/switch_pro_proto.h"
 #include "switch_pro/switch_pad_scroll.h"
+#include "switch_pro/switch_combo.h"
 #include "platform/platform.h"
 #include "core/buttons.h"
 #include "core/services/leds/leds.h"
@@ -26,6 +28,7 @@ static joycon2_t joycon;
 static joycon2_input_t input;
 static switch_pad_mouse_t mouse;    // the right trackpad
 static switch_pad_scroll_t scroll;  // the left one steps through menus
+static switch_combo_t combo;        // changes back to the Pro Controller
 
 CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN static uint8_t command[JOYCON2_COMMAND_LEN];
 CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN static uint8_t sending[JOYCON2_REPLY_MAX];
@@ -49,6 +52,7 @@ static void joycon2_mode_init(void)
     input.x = input.y = 128;
     memset(&mouse, 0, sizeof(mouse));
     memset(&scroll, 0, sizeof(scroll));
+    switch_combo_init(&combo);
     reply_len = 0;
     talked = false;
     light = LIGHT_WAITING;
@@ -67,6 +71,7 @@ static bool joycon2_mode_send_report(uint8_t player_index,
                                      uint32_t buttons)
 {
     (void)player_index;
+    if (switch_combo_update(&combo, event->buttons)) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
     input.buttons = buttons;
     input.x = profile_out->left_x;
     input.y = profile_out->left_y;
@@ -76,6 +81,15 @@ static bool joycon2_mode_send_report(uint8_t player_index,
     switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
                             event->has_touch && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
+    return true;
+}
+
+// Vibration is not passed on yet. What the Pro Controller has started must stop.
+static bool joycon2_mode_get_feedback(output_feedback_t* fb)
+{
+    fb->rumble_left = 0;
+    fb->rumble_right = 0;
+    fb->dirty = true;
     return true;
 }
 
@@ -281,9 +295,9 @@ const usbd_mode_t joycon2_mode = {
     .send_report = joycon2_mode_send_report,
     .is_ready = joycon2_mode_is_ready,
 
-    .handle_output = NULL,  // vibration is not passed on yet
+    .handle_output = NULL,
     .get_rumble = NULL,
-    .get_feedback = NULL,
+    .get_feedback = joycon2_mode_get_feedback,
     .get_report = NULL,
     .get_class_driver = joycon2_mode_get_class_driver,
     .task = joycon2_mode_task,

@@ -256,6 +256,7 @@ set(SRCS
     "${SHARED_SRC}/usb/usbd/switch_pro/switch_wake.c"
     "${SHARED_SRC}/usb/usbd/switch_pro/switch_pad_camera.c"
     "${SHARED_SRC}/usb/usbd/switch_pro/switch_pad_scroll.c"
+    "${SHARED_SRC}/usb/usbd/switch_pro/switch_combo.c"
     "${SHARED_SRC}/usb/usbd/joycon2/joycon2_proto.c"
     "${SHARED_SRC}/usb/usbd/joycon2/switch_pad_mouse.c"
     "${SHARED_SRC}/usb/usbd/modes/ps3_mode.c"

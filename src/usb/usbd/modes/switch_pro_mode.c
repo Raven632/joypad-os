@@ -15,6 +15,7 @@
 #include "switch_pro/switch_pad_camera.h"
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_wake.h"
+#include "switch_pro/switch_combo.h"
 #include "core/buttons.h"
 #include "core/router/router.h"
 #include "core/services/leds/leds.h"
@@ -35,6 +36,7 @@ static uint8_t rumble_count;
 static uint32_t last_rumble_ms;
 
 static switch_wake_t wake;
+static switch_combo_t combo;  // changes to the mouse
 
 // The light says what happens while the host sleeps. A console shows nothing, so
 // this is the only way to tell why it does not wake up.
@@ -57,6 +59,7 @@ static void switch_pro_mode_init(void)
     was_mounted = false;
     rumble_count = pro.rumble_count;
     switch_wake_init(&wake, router_controllers_on_count());
+    switch_combo_init(&combo);
     light = LIGHT_MODE;
 }
 
@@ -74,7 +77,8 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
                                         uint32_t buttons)
 {
     (void)player_index;
-    input.buttons = buttons;
+    if (switch_combo_update(&combo, event->buttons)) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+    input.buttons = switch_combo_filter(&combo, buttons);
     input.lx = profile_out->left_x;
     input.ly = profile_out->left_y;
     input.rx = profile_out->right_x;

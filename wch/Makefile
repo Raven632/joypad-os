@@ -186,6 +186,7 @@ SRC_C += \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_wake.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_pad_camera.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_pad_scroll.c \
+	$(JOYPAD)/usb/usbd/switch_pro/switch_combo.c \
 	$(JOYPAD)/usb/usbd/joycon2/joycon2_proto.c \
 	$(JOYPAD)/usb/usbd/joycon2/switch_pad_mouse.c \
 	$(JOYPAD)/usb/usbd/modes/ps3_mode.c \

@@ -146,6 +146,10 @@ usb_output_mode_t usbd_get_mode(void);
 // Note: This will trigger a device reset to re-enumerate with new descriptors
 bool usbd_set_mode(usb_output_mode_t mode);
 
+// Change between Switch Pro and Joy-Con 2 without a restart: the host sees one device
+// leave and another one arrive, the controllers stay connected, nothing is saved.
+void usbd_swap_mode(usb_output_mode_t mode);
+
 // Get mode name string
 const char* usbd_get_mode_name(usb_output_mode_t mode);
 

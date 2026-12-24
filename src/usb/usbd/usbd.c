@@ -366,7 +366,6 @@ bool usbd_set_mode(usb_output_mode_t mode)
         mode != USB_OUTPUT_MODE_PS4 &&
         mode != USB_OUTPUT_MODE_SWITCH &&
         mode != USB_OUTPUT_MODE_SWITCH_PRO &&
-        mode != USB_OUTPUT_MODE_JOYCON2 &&
         mode != USB_OUTPUT_MODE_PSCLASSIC &&
         mode != USB_OUTPUT_MODE_XBONE &&
         mode != USB_OUTPUT_MODE_XAC &&
@@ -441,6 +440,36 @@ bool usbd_set_mode(usb_output_mode_t mode)
     return true;  // Never reached
 }
 
+// Changing the mode without a restart: controllers stay connected and nothing is saved.
+#define SWAP_MS 500  // long enough for a host to notice that the old device has gone
+static usb_output_mode_t swap_to = USB_OUTPUT_MODE_COUNT;  // = no swap going on
+static uint32_t swap_since_ms;
+
+void usbd_swap_mode(usb_output_mode_t mode)
+{
+#ifndef PLATFORM_CH32  // cannot come back without a restart, see usbd_set_mode()
+    if (swap_to != USB_OUTPUT_MODE_COUNT || mode == output_mode) return;
+    swap_to = mode;
+    swap_since_ms = platform_time_ms();
+    tud_disconnect();
+#else
+    (void)mode;
+#endif
+}
+
+// Returns true while no mode is active.
+static bool usbd_swap_task(void)
+{
+    if (swap_to == USB_OUTPUT_MODE_COUNT) return false;
+    if (platform_time_ms() - swap_since_ms < SWAP_MS) return true;
+    output_mode = swap_to;
+    current_mode = usbd_modes[output_mode];
+    swap_to = USB_OUTPUT_MODE_COUNT;
+    if (current_mode->init) current_mode->init();
+    tud_connect();
+    return false;
+}
+
 const char* usbd_get_mode_name(usb_output_mode_t mode)
 {
     if (mode < USB_OUTPUT_MODE_COUNT) {
@@ -490,7 +519,7 @@ usb_output_mode_t usbd_get_next_mode(void)
     // GameCube config mode: CDC-only, no mode cycling
     return USB_OUTPUT_MODE_CDC;
 #else
-    // Cycle through common modes: SInput → XInput → PS3 → PS4 → Switch → Switch Pro → Joy-Con 2 → KB/Mouse → SInput
+    // Cycle through common modes: SInput → XInput → PS3 → PS4 → Switch → Switch Pro → KB/Mouse → SInput
     // (Skip less common: DInput, PS Classic, Xbox Original, Xbox One, XAC)
     switch (output_mode) {
         case USB_OUTPUT_MODE_SINPUT:
@@ -504,9 +533,9 @@ usb_output_mode_t usbd_get_next_mode(void)
         case USB_OUTPUT_MODE_SWITCH:
             return USB_OUTPUT_MODE_SWITCH_PRO;
         case USB_OUTPUT_MODE_SWITCH_PRO:
-            return USB_OUTPUT_MODE_JOYCON2;
-        case USB_OUTPUT_MODE_JOYCON2:
             return USB_OUTPUT_MODE_KEYBOARD_MOUSE;
+        case USB_OUTPUT_MODE_JOYCON2:
+            return USB_OUTPUT_MODE_SWITCH_PRO;
         case USB_OUTPUT_MODE_KEYBOARD_MOUSE:
         default:
             return USB_OUTPUT_MODE_SINPUT;
@@ -600,7 +629,6 @@ void usbd_init(void)
                 settings->usb_output_mode == USB_OUTPUT_MODE_PS4 ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_SWITCH ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_SWITCH_PRO ||
-                settings->usb_output_mode == USB_OUTPUT_MODE_JOYCON2 ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_PSCLASSIC ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_XBONE ||
                 settings->usb_output_mode == USB_OUTPUT_MODE_XAC ||
@@ -613,6 +641,9 @@ void usbd_init(void)
                 settings->usb_output_mode == USB_OUTPUT_MODE_CDC) {
                 output_mode = (usb_output_mode_t)settings->usb_output_mode;
                 printf("[usbd] Loaded mode from flash: %s\n", mode_names[output_mode]);
+            } else if (settings->usb_output_mode == USB_OUTPUT_MODE_JOYCON2) {
+                // Only ever a guest of Switch Pro mode, see usbd_swap_mode()
+                output_mode = USB_OUTPUT_MODE_SWITCH_PRO;
             } else if (settings->usb_output_mode == USB_OUTPUT_MODE_HID) {
                 // DInput (mode 0) is deprecated / uninitialized flash default.
                 // Keep compile-time default (SInput for usb2usb, CDC for usb2ble).
@@ -854,6 +885,8 @@ void usbd_task(void)
 #else
     tud_task();
 #endif
+
+    if (usbd_swap_task()) return;
 
     // Must precede the dispatch below — nothing past this point runs while the
     // host is suspended. See usbd_try_remote_wakeup().
@@ -1560,9 +1593,10 @@ static bool usbd_get_feedback(output_feedback_t* fb)
             return false;
         }
 
-        case USB_OUTPUT_MODE_SWITCH_PRO: {
-            // Switch Pro: delegate to mode interface
-            const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_SWITCH_PRO];
+        case USB_OUTPUT_MODE_SWITCH_PRO:
+        case USB_OUTPUT_MODE_JOYCON2: {
+            // Delegate to mode interface
+            const usbd_mode_t* mode = usbd_modes[output_mode];
             if (mode && mode->get_feedback) {
                 return mode->get_feedback(fb);
             }
@@ -2382,8 +2416,10 @@ usbd_class_driver_t const* usbd_app_driver_get_cb(uint8_t* driver_count)
             return tud_xinput_class_driver();
 #endif
 
+        case USB_OUTPUT_MODE_SWITCH_PRO:
         case USB_OUTPUT_MODE_JOYCON2:
-            // Only its second interface, the first one is an ordinary HID interface
+            // TinyUSB asks once after the start, but usbd_swap_mode() changes between the
+            // two. The driver takes the second interface of a Joy-Con 2 and nothing else.
             *driver_count = 1;
             return usbd_modes[USB_OUTPUT_MODE_JOYCON2]->get_class_driver();
 
