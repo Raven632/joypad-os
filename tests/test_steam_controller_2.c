@@ -27,12 +27,18 @@ int main(void)
         printf("steam_controller_2: vibration payload is wrong\n");
         failed++;
     }
+    // Pad clicks: bits 22 and 26 of the buttons, which start at byte 2
+    static const uint8_t left[6] = { 0x42, 0, 0, 0, 0, 0x04 }, right[6] = { 0x42, 0, 0, 0, 0x40, 0 };
+    if (sc2_button_bits(left) != SC2_LEFT_PAD_CLICK || sc2_button_bits(right) != SC2_RIGHT_PAD_CLICK) {
+        printf("steam_controller_2: pad clicks are wrong\n");
+        failed++;
+    }
     for (int i = 0; i < count; i++) {
         if (sc2_is_disconnect_report(cases[i].report, cases[i].len) != cases[i].gone) {
             printf("steam_controller_2: case %d is wrong\n", i);
             failed++;
         }
     }
-    printf("steam_controller_2: %d checks, %d failed\n", count + 1, failed);
+    printf("steam_controller_2: %d checks, %d failed\n", count + 2, failed);
     return failed != 0;
 }

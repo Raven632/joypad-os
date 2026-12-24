@@ -271,7 +271,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
     if (sc2_bit(report, 35)) buttons |= JP_BUTTON_L1;  // LB
     if (sc2_bit(report, 39)) buttons |= JP_BUTTON_R2;  // RT full-pull click
     if (sc2_bit(report, 43)) buttons |= JP_BUTTON_L2;  // LT full-pull click
-    // Grip (L5/R5) and trackpad click bits intentionally left unmapped.
+    // Grip (L5/R5) bits intentionally left unmapped. Trackpad clicks: see touch below.
 
     // --- Trackpads (int16 LE ±32767) → DualSense touchpad space (0..1919 × 0..1079,
     // top-left origin, +Y down) so PS5-type visualizers render at the right scale.
@@ -325,8 +325,10 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         .battery_charging = batt_charging[dev_addr][instance],
         .has_touch = has_touch,
         .touch = {
-            { .x = (uint16_t)lpad_x, .y = (uint16_t)lpad_y, .active = lpad_touch },
-            { .x = (uint16_t)rpad_x, .y = (uint16_t)rpad_y, .active = rpad_touch },
+            { .x = (uint16_t)lpad_x, .y = (uint16_t)lpad_y, .active = lpad_touch,
+              .clicked = sc2_button_bits(report) & SC2_LEFT_PAD_CLICK },
+            { .x = (uint16_t)rpad_x, .y = (uint16_t)rpad_y, .active = rpad_touch,
+              .clicked = sc2_button_bits(report) & SC2_RIGHT_PAD_CLICK },
         },
     };
     router_submit_input(&event);

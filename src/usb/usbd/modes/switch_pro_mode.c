@@ -13,6 +13,7 @@
 #include "platform/platform.h"
 #include "switch_pro/switch_pro_proto.h"
 #include "switch_pro/switch_pad_camera.h"
+#include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_wake.h"
 #include "core/buttons.h"
 #include "core/router/router.h"
@@ -22,6 +23,7 @@
 static switch_pro_t pro;
 static switch_pro_input_t input;
 static switch_pad_camera_t pad;  // the right trackpad turns the camera
+static switch_pad_scroll_t scroll;  // the left one steps through menus
 static uint8_t report[SWITCH_PRO_REPORT_LEN];
 static bool report_waiting;  // built but not accepted by the USB stack yet
 static bool was_mounted;
@@ -50,6 +52,7 @@ static void switch_pro_mode_init(void)
     switch_pro_init(&pro, mac);
     input = switch_pro_neutral;
     memset(&pad, 0, sizeof(pad));
+    memset(&scroll, 0, sizeof(scroll));
     report_waiting = false;
     was_mounted = false;
     rumble_count = pro.rumble_count;
@@ -80,6 +83,9 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     input.charging = event->battery_charging;
     switch_pad_camera_touch(&pad, event->has_touch && event->touch[1].active,
                             event->touch[1].x, event->touch[1].y);
+    switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
+                            event->has_touch && event->touch[0].clicked,
+                            event->touch[0].x, event->touch[0].y);
 
     if (event->has_motion) {
         int16_t accel[3], gyro[3];
@@ -188,6 +194,7 @@ static void switch_pro_mode_task(void)
     if (!report_waiting) {
         switch_pro_input_t now = input;
         switch_pad_camera_apply(&pad, platform_time_us(), &now.rx, &now.ry);
+        now.buttons = switch_pad_scroll_apply(&scroll, platform_time_us(), now.buttons);
         report_waiting = switch_pro_next_report(&pro, &now, report);
     }
     if (report_waiting && tud_hid_report(0, report, sizeof(report))) report_waiting = false;

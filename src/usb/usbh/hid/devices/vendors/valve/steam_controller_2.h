@@ -45,6 +45,14 @@ static inline bool sc2_is_disconnect_report(const uint8_t* report, uint16_t len)
            (report[0] == SC2_WIRELESS_REPORT_ID || report[0] == SC2_WIRELESS_X_REPORT_ID);
 }
 
+// The 32 button bits of a state report. Names and values as in SDL's TritonButtons.
+#define SC2_RIGHT_PAD_CLICK 0x00400000u
+#define SC2_LEFT_PAD_CLICK  0x04000000u
+static inline uint32_t sc2_button_bits(const uint8_t* report)
+{
+    return report[2] | (uint32_t)report[3] << 8 | (uint32_t)report[4] << 16 | (uint32_t)report[5] << 24;
+}
+
 // HAPTIC_RUMBLE output report without its ID (MsgHapticRumble in SDL): type,
 // intensity (16 bits), then speed (16 bits) and gain for the left and right motor.
 // SDL only sets the speeds.

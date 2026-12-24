@@ -214,6 +214,7 @@ typedef struct {
         uint16_t x;
         uint16_t y;
         bool active;
+        bool clicked;           // the pad itself is pressed (only from devices that report it here)
     } touch[2];
     bool has_touch;             // Touch data is valid
 
