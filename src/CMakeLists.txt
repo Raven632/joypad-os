@@ -1463,6 +1463,7 @@ joypad_add_btstack(joypad_usb_rp2350usba)
 # Core 1 reads the native USB wire to be a hub with two devices. It must never use the flash:
 # core 0 writes settings there without asking (CONFIG_NO_FLASH_LOCKOUT).
 option(JOYCON2_PAIR_TRIAL "Counters and a way back to the bootloader for tests at a PC" OFF)
+option(JOYCON2_PAIR_TRACE "With JOYCON2_PAIR_TRIAL: also the last steps of core 1" OFF)
 add_executable(joypad_usb_rp2350usba_pair)
 target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
     CONFIG_USB=1
@@ -1476,6 +1477,7 @@ target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
     CONFIG_JOYCON2_PAIR=1
     CONFIG_NO_FLASH_LOCKOUT=1
     $<$<BOOL:${JOYCON2_PAIR_TRIAL}>:CONFIG_JOYCON2_PAIR_TRIAL=1>
+    $<$<BOOL:${JOYCON2_PAIR_TRACE}>:CONFIG_JOYCON2_PAIR_TRACE=1>
 )
 target_sources(joypad_usb_rp2350usba_pair PUBLIC ${COMMON_SOURCES} ${USB_DEVICE_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/apps/usb2usb/app.c

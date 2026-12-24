@@ -58,13 +58,28 @@ void hub_sie_route(const uint8_t address[HUB_SLOTS], uint8_t forget);
 typedef struct {
     uint32_t tokens[HUB_SLOTS];
     uint32_t switches;
-    uint32_t late;           // switched after the token could already be over
+    uint32_t tight, late;    // switched when the token was nearly over, or could already be over
     uint32_t slowest;        // clock cycles from the last level read to the finished switch
     uint32_t longest_work;   // clock cycles between two packets, should be less than 100
+    uint32_t blind;          // it was more
+    uint32_t longest_token;  // clock cycles from the address to the end of all work after it
+    uint32_t overtime;       // the shortest answer could be over by then
     uint32_t longest_frame;  // clock cycles since the kind of a frame packet, less than 480
     uint32_t unknown;        // packets that begin like nothing known
+    uint8_t  unknown_kind;   // the last one
     uint8_t  phase, first_phase, last_phase;
+    uint8_t  levels;         // of the address are read
 } hub_sie_stats_t;
 extern volatile hub_sie_stats_t hub_sie_stats;
+
+#ifdef CONFIG_JOYCON2_PAIR_TRACE
+#define HUB_TRACE 128
+typedef struct {
+    uint32_t time, letter, a, b;
+} hub_sie_trace_t;
+extern volatile hub_sie_trace_t hub_sie_trace[HUB_TRACE];
+extern volatile uint32_t hub_sie_trace_at;
+extern volatile bool hub_sie_trace_stop;
+#endif
 
 #endif // HUB_SIE_H

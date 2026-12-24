@@ -39,12 +39,15 @@ static inline __attribute__((always_inline)) int hub_wire_known(uint32_t kind)
 typedef struct {
     uint8_t slot[2][1 << HUB_WIRE_ADDRESS_LEVELS];  // [0] after OUT, [1] after IN and SETUP
     uint8_t address[HUB_SLOTS];
+    uint8_t levels;  // so many tell them apart: the index of slot[] has no more
 } hub_route_t;
 
 // The levels that follow one another when these bits are sent, lowest bit first. level and
 // ones describe what was before: the last level and how many ones in a row.
 uint32_t hub_wire_levels(uint32_t bits, int count, int level, int ones, int levels);
 
+// Time is short, so only as much of an address is used as tells the devices apart. The address
+// of somebody else can look the same: the controller compares all of it and stays silent.
 // Devices whose levels cannot be told apart get no entry. That needs addresses like 7 and 71.
 void hub_route_build(hub_route_t* route, const uint8_t address[HUB_SLOTS]);
 

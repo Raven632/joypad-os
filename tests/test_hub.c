@@ -125,7 +125,7 @@ static void maybe_core0(void)
 // Core 0 waits for core 1
 static void obey(void)
 {
-    if (!chance(3)) serve();
+    if (!chance(3)) serve(EVERYTHING);
 }
 
 // ============================================================================
@@ -158,13 +158,14 @@ static answer_t transaction(uint8_t pid, uint8_t to, uint8_t ep, uint8_t* data, 
     bus_tokens++;
     now_us += 10;
     maybe_core0();
-    if (!chance(100)) serve();   // a new frame
-    if (!chance(2)) collect();   // it was idle long enough to look
+    if (!chance(20)) serve(FRAME_WORK);  // a new frame
+    if (!chance(2)) notice();    // it was idle long enough to look
     bool seen = !miss_one_in || chance((uint32_t)miss_one_in);
-    if (seen) token(levels_of(pid, to), 0);
-    else collect();  // that is what it was busy with
+    model_has_first = false;
+    if (seen) token(levels_of(pid, to) >> (HUB_WIRE_ADDRESS_LEVELS - route->levels), 0);
+    else notice();   // that is what it was busy with
     bool early = !chance(2);
-    if (seen && early) serve();  // before the answer or after it
+    if (seen && early) serve(EVERYTHING);  // before the answer or after it
     if (to != model_address) return NOBODY;
 
     uint32_t* memory = model_memory;
@@ -191,6 +192,7 @@ static answer_t transaction(uint8_t pid, uint8_t to, uint8_t ep, uint8_t* data, 
         *len = *buffer & USB_BUF_CTRL_LEN_MASK;
         CHECK(*len <= 64);
         memcpy(data, bytes, *len);
+        if (!ep && model_has_first) memcpy(data, model_first, *len < 8 ? *len : 8);
         *data1 = *buffer & USB_BUF_CTRL_DATA1_PID;
         answer = ACK;
         if (lose_one_in && !chance((uint32_t)lose_one_in)) goto answered;  // our ACK is lost: it will send this again
@@ -209,7 +211,7 @@ static answer_t transaction(uint8_t pid, uint8_t to, uint8_t ep, uint8_t* data, 
         if (lose_one_in && !chance((uint32_t)lose_one_in)) answer = NOBODY;
     }
 answered:
-    if (seen && !early) serve();
+    if (seen && !early) serve(EVERYTHING);
     return answer;
 }
 
@@ -337,7 +339,7 @@ static uint8_t data[256];
 static void settle(void)
 {
     for (int i = 0; i < 60; i++) {
-        serve();
+        serve(EVERYTHING);
         core0();
     }
 }
@@ -386,7 +388,7 @@ static uint8_t read_changes(void)
 static uint32_t port_status(int port)
 {
     CHECK(control(host[0].address, 0xA3, 0, 0, (uint16_t)port, 4, data) == 4);
-    return (uint32_t)(data[0] | data[1] << 8 | data[2] << 16 | data[3] << 24);
+    return (uint32_t)(data[0] | data[1] << 8 | data[2] << 16 | (uint32_t)data[3] << 24);
 }
 
 static void enumerate_half(int port, uint8_t address)
@@ -500,7 +502,7 @@ static void test_wire(void)
             hub_route_build(&r, (uint8_t[HUB_SLOTS]){ (uint8_t)a, HUB_NO_ADDRESS, (uint8_t)b });
             for (int k = 0; k < 3; k++) {
                 uint32_t la = levels_of(pids[k], (uint8_t)a), lb = levels_of(pids[k], (uint8_t)b);
-                uint8_t sa = r.slot[k != 0][la & 127], sb = r.slot[k != 0][lb & 127];
+                uint8_t sa = r.slot[k != 0][(la & 127) >> (7 - r.levels)], sb = r.slot[k != 0][(lb & 127) >> (7 - r.levels)];
                 if ((la & 127) == (lb & 127)) {
                     CHECK(sa == HUB_NO_SLOT && (a ^ b) == 64);
                     together++;
@@ -512,6 +514,27 @@ static void test_wire(void)
         }
     }
     printf("hub: %u pairs of addresses told apart, %u not\n", apart, together);
+
+    // Three addresses in a row, as a host usually gives them, take two levels or a few more
+    uint32_t sum = 0;
+    for (int a = 1; a < 126; a++) {
+        hub_route_t r;
+        hub_route_build(&r, (uint8_t[HUB_SLOTS]){ (uint8_t)a, (uint8_t)(a + 1), (uint8_t)(a + 2) });
+        CHECK(r.levels >= 2 && r.levels <= 7);
+        sum += r.levels;
+        for (int k = 0; k < 3; k++) {
+            for (int s = 0; s < HUB_SLOTS; s++) {
+                uint32_t l = levels_of(pids[k], (uint8_t)(a + s)) & 127;
+                CHECK(r.slot[k != 0][l >> (7 - r.levels)] == s);
+            }
+        }
+    }
+    CHECK(sum < 125 * 3);
+    hub_route_t r;
+    hub_route_build(&r, (uint8_t[HUB_SLOTS]){ 5, 6, 7 });
+    CHECK(r.levels == 2);
+    hub_route_build(&r, (uint8_t[HUB_SLOTS]){ 0, HUB_NO_ADDRESS, HUB_NO_ADDRESS });
+    CHECK(r.levels == 1);
 }
 
 static void test_life(int miss, int lose, uint32_t first_seed)
@@ -530,7 +553,16 @@ static void test_life(int miss, int lose, uint32_t first_seed)
         for (int i = 0; i < 1500; i++) {
             int s = 1 + (int)chance(2);
             switch (chance(8)) {
-                case 0: output(s); break;
+                case 0: {
+                    // Now and then a token for somebody else: nobody answers and nothing changes
+                    uint8_t stranger = (uint8_t)chance(128), packet[64];
+                    uint16_t none = 0;
+                    bool data1 = false;
+                    if (stranger && stranger != hub && stranger != right && stranger != left)
+                        CHECK(transaction(0x69, stranger, 1, packet, &none, &data1) == NOBODY);
+                    output(s);
+                    break;
+                }
                 case 1: command(s); break;
                 case 2: CHECK(port_status(s) == 0x00000103); break;
                 case 3: CHECK(control(host[s].address, 0xC0, 3, 0, 0, 64, data) == 64 && data[2] == 6 + s); break;
@@ -609,12 +641,12 @@ static void test_unplugged(void)
 {
     enumerate(3, 4, 5);
     model_status |= USB_SIE_STATUS_SUSPENDED_BITS;
-    serve();
+    serve(EVERYTHING);
     core0();
     core0();
     CHECK(hub_usb_suspended());
     model_status |= USB_SIE_STATUS_RESUME_BITS;
-    serve();
+    serve(EVERYTHING);
     for (int i = 0; i < 5; i++) core0();
     CHECK(!hub_usb_suspended());
 

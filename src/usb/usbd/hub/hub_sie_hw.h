@@ -28,7 +28,9 @@ HUB_INLINE uint32_t hw_line(void) { return sio_hw->gpio_hi_in & (SIO_GPIO_HI_IN_
 HUB_INLINE uint32_t hw_cycles(void) { return sio_hw->mtime; }
 HUB_INLINE void hw_barrier(void) { __dmb(); }
 
-HUB_INLINE uint32_t hw_pending(void) { return usb_hw->ints; }
+// The raw flags: usb_hw->inte only says which of them end the waiting for a packet
+#define HW_URGENT (USB_INTS_SETUP_REQ_BITS | USB_INTS_BUS_RESET_BITS | USB_INTS_DEV_SUSPEND_BITS | USB_INTS_DEV_RESUME_FROM_HOST_BITS)
+HUB_INLINE uint32_t hw_pending(void) { return usb_hw->intr & (HW_URGENT | USB_INTS_BUFF_STATUS_BITS); }
 HUB_INLINE uint32_t hw_buffers_done(void) { return usb_hw->buf_status; }
 HUB_INLINE void hw_clear_buffers_done(uint32_t bits) { hw_clear_alias(usb_hw)->buf_status = bits; }
 HUB_INLINE void hw_clear_status(uint32_t bits) { hw_clear_alias(usb_hw)->sie_status = bits; }

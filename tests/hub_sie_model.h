@@ -36,7 +36,13 @@
 static uint32_t model_memory[1024], model_done, model_status, model_address;
 static bool model_may_stall;
 
-HUB_INLINE uint32_t hw_cycles(void) { return 0; }
+// Time passes, sometimes slowly and sometimes fast
+HUB_INLINE uint32_t hw_cycles(void)
+{
+    static uint32_t time, random;
+    random = random * 1103515245u + 12345u;
+    return time += (random >> 16) % 150;
+}
 HUB_INLINE void hw_barrier(void) {}
 HUB_INLINE void hw_settle(void) {}
 HUB_INLINE uint32_t hw_pending(void)
@@ -50,7 +56,16 @@ HUB_INLINE uint32_t hw_pending(void)
 HUB_INLINE uint32_t hw_buffers_done(void) { return model_done; }
 HUB_INLINE void hw_clear_buffers_done(uint32_t bits) { model_done &= ~bits; }
 HUB_INLINE void hw_clear_status(uint32_t bits) { model_status &= ~bits; }
-HUB_INLINE void hw_set_address(uint32_t address) { model_address = address; }
+// The real one takes the first data of EP0 early: later changes of them are not seen
+static uint32_t model_first[2];
+static bool model_has_first;
+HUB_INLINE void hw_set_address(uint32_t address)
+{
+    model_address = address;
+    model_has_first = model_memory[0x20] & USB_BUF_CTRL_AVAIL;
+    model_first[0] = model_memory[0x40];
+    model_first[1] = model_memory[0x41];
+}
 HUB_INLINE void hw_allow_stall(void) { model_may_stall = true; }
 HUB_INLINE volatile uint32_t* hw_memory(void) { return model_memory; }
 

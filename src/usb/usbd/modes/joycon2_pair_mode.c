@@ -236,14 +236,34 @@ static const char* text_of(uint8_t slot, uint8_t index)
 {
 #ifdef CONFIG_JOYCON2_PAIR_TRIAL
     if (index == 0xE1) reset_usb_boot(0, 0);
+    const volatile hub_sie_stats_t* s = &hub_sie_stats;
+    static char text[64];
     if (index == 0xE0) {
-        static char text[64];
-        const volatile hub_sie_stats_t* s = &hub_sie_stats;
-        // Phase, switches, too late, slowest, work, frame, unknown packets, tokens for each device
-        snprintf(text, sizeof(text), "p%u:%u-%u s%lu L%lu %lu w%lu f%lu ?%lu %lu/%lu/%lu", s->phase, s->first_phase, s->last_phase,
-                 (unsigned long)s->switches, (unsigned long)s->late, (unsigned long)s->slowest,
-                 (unsigned long)s->longest_work, (unsigned long)s->longest_frame, (unsigned long)s->unknown,
-                 (unsigned long)s->tokens[0], (unsigned long)s->tokens[1], (unsigned long)s->tokens[2]);
+        snprintf(text, sizeof(text), "%sp%u:%u-%u a%u sw%lu tight%lu late%lu max%lu blind%lu,%lu", hub_sie_failed() ? "FAILED " : "",
+                 s->phase, s->first_phase, s->last_phase, s->levels, (unsigned long)s->switches, (unsigned long)s->tight,
+                 (unsigned long)s->late, (unsigned long)s->slowest, (unsigned long)s->blind, (unsigned long)s->longest_work);
+        return text;
+    }
+#ifdef CONFIG_JOYCON2_PAIR_TRACE
+    if (index == 0xDF) hub_sie_trace_stop = false;
+    if (index >= 0xA0 && index < 0xA0 + HUB_TRACE / 4) {
+        // The oldest lines first, two in a string. 0xA0 stops the trace, 0xDF starts it again.
+        static uint32_t first;
+        if (index == 0xA0) {
+            hub_sie_trace_stop = true;
+            first = hub_sie_trace_at;
+        }
+        const volatile hub_sie_trace_t* a = &hub_sie_trace[(first + 2 * (index - 0xA0u) + HUB_TRACE / 2) % HUB_TRACE];
+        const volatile hub_sie_trace_t* b = &hub_sie_trace[(first + 2 * (index - 0xA0u) + HUB_TRACE / 2 + 1) % HUB_TRACE];
+        snprintf(text, sizeof(text), "%c%08lx%08lx%08lx%c%08lx%08lx%08lx", (char)a->letter, (unsigned long)a->time, (unsigned long)a->a,
+                 (unsigned long)a->b, (char)b->letter, (unsigned long)b->time, (unsigned long)b->a, (unsigned long)b->b);
+        return text;
+    }
+#endif
+    if (index == 0xE2) {
+        snprintf(text, sizeof(text), "t%lu,%lu,%lu over%lu,%lu fr%lu ?%lu,%02x", (unsigned long)s->tokens[0],
+                 (unsigned long)s->tokens[1], (unsigned long)s->tokens[2], (unsigned long)s->overtime,
+                 (unsigned long)s->longest_token, (unsigned long)s->longest_frame, (unsigned long)s->unknown, s->unknown_kind);
         return text;
     }
 #endif
