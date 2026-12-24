@@ -183,6 +183,7 @@ SRC_C += \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_hd_rumble.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_motion.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_wake.c \
+	$(JOYPAD)/usb/usbd/switch_pro/switch_pad_camera.c \
 	$(JOYPAD)/usb/usbd/modes/ps3_mode.c \
 	$(JOYPAD)/usb/usbd/modes/psclassic_mode.c \
 	$(JOYPAD)/usb/usbd/modes/pcemini_mode.c \
