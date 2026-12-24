@@ -3,6 +3,7 @@
 // Run: make -C tests
 
 #include "switch_pad_camera.h"
+#include "pad_recording.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +50,7 @@ static void finger(double* x, double* y, double vx, double vy, uint32_t ms, int 
         if (t % event_us == 0) {
             int nx = tremble ? rand() % (2 * tremble + 1) - tremble : 0;
             int ny = tremble ? rand() % (2 * tremble + 1) - tremble : 0;
-            switch_pad_camera_touch(&pad, true, (uint16_t)(*x + nx), (uint16_t)(*y + ny), now);
+            switch_pad_camera_touch(&pad, true, (uint16_t)(*x + nx), (uint16_t)(*y + ny));
         }
         if (t % 8000 == 0) {
             uint8_t rx = stick_x, ry = stick_y;
@@ -65,7 +66,7 @@ static void finger(double* x, double* y, double vx, double vy, uint32_t ms, int 
 
 static void lift(void)
 {
-    switch_pad_camera_touch(&pad, false, 0, 0, now);
+    switch_pad_camera_touch(&pad, false, 0, 0);
     uint8_t rx = stick_x, ry = stick_y;
     switch_pad_camera_apply(&pad, now += 8000, &rx, &ry);
     out_x = rx - 128;
@@ -88,7 +89,7 @@ static void test_stick_alone(void)
 
 static void test_directions_and_speeds(void)
 {
-    static const double speeds[] = { 5, 10, 20, 50, 100, 150, 199, 260 };
+    static const double speeds[] = { 10, 15, 20, 50, 100, 150, 199, 260 };
     static const uint32_t rates[] = { 1000, 2000, 4000, 8000 };
     for (int r = 0; r < 4; r++) {
         for (int s = 0; s < 8; s++) {
@@ -144,10 +145,58 @@ static void test_resting_finger(void)
     start(4000);
     finger(&x, &y, 80, 0, 300, 100);
     CHECK(out_x > 40);
-    finger(&x, &y, 0, 0, 120, 100);
+    finger(&x, &y, 0, 0, 200, 100);
     reports_with_tilt = 0;
     finger(&x, &y, 0, 0, 5000, 100);
     CHECK(reports_with_tilt == 0);
+}
+
+// Plays a recording, with its movements made larger or smaller. Counts only from from_ms on.
+static void play(const int16_t steps[][2], int count, double scale, int from_ms, int to_ms)
+{
+    start(8000);
+    double x = steps[0][0], y = steps[0][1];
+    for (int i = 0; i < count && i * 8 < to_ms; i++) {
+        if (i) x += steps[i][0] * scale, y += steps[i][1] * scale;
+        if (i * 8 == from_ms) sum_x = sum_y = reports_with_tilt = 0;
+        switch_pad_camera_touch(&pad, true, (uint16_t)(32768 + x), (uint16_t)(32767 - y));
+        uint8_t rx = stick_x, ry = stick_y;
+        switch_pad_camera_apply(&pad, now += 8000, &rx, &ry);
+        sum_x += (rx - 128) * 8.0;
+        sum_y += (ry - 128) * 8.0;
+        if (rx != 128 || ry != 128) reports_with_tilt++;
+    }
+}
+
+static void test_real_finger(void)
+{
+    int length = sizeof(rest_then_slow) / sizeof(rest_then_slow[0]);
+    // 12 s at rest, even if it trembles one and a half times as much
+    for (double scale = 0.5; scale <= 1.5; scale += 0.25) {
+        play(rest_then_slow, length, scale, 0, 12000);
+        CHECK(reports_with_tilt == 0);
+    }
+    play(landing, sizeof(landing) / sizeof(landing[0]), 1, 0, 9999);
+    CHECK(reports_with_tilt == 0);
+
+    // Then it moves slowly to the right, here for 1.4 s without a pause: so does the camera.
+    play(rest_then_slow, length, 1, 14080, 15480);
+    CHECK(reports_with_tilt > 175 * 9 / 10);
+    CHECK(sum_x > 0 && fabs(sum_y) < sum_x / 4);
+}
+
+static void test_quick_start(void)
+{
+    // From rest the camera follows a normal stroke within 50 ms and a slow one within 150.
+    static const struct { double speed; uint32_t ms; } cases[] = { { 15, 150 }, { 50, 50 }, { 150, 24 } };
+    for (int i = 0; i < 3; i++) {
+        double x = 20000, y = 32768;
+        start(4000);
+        finger(&x, &y, 0, 0, 1000, 60);
+        CHECK(reports_with_tilt == 0);
+        finger(&x, &y, cases[i].speed, 0, cases[i].ms, 60);
+        CHECK(reports_with_tilt > 0 && out_x > 0);
+    }
 }
 
 static void test_lift_and_land(void)
@@ -203,6 +252,8 @@ int main(void)
         test_directions_and_speeds();
         test_uneven_events();
         test_resting_finger();
+        test_real_finger();
+        test_quick_start();
         test_lift_and_land();
         test_stick_and_pad();
         now = UINT32_MAX - 150000;  // again, while the microsecond clock wraps

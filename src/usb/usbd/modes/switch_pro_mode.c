@@ -79,7 +79,7 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     input.battery = event->battery_level;
     input.charging = event->battery_charging;
     switch_pad_camera_touch(&pad, event->has_touch && event->touch[1].active,
-                            event->touch[1].x, event->touch[1].y, platform_time_us());
+                            event->touch[1].x, event->touch[1].y);
 
     if (event->has_motion) {
         int16_t accel[3], gyro[3];

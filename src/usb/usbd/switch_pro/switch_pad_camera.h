@@ -16,17 +16,16 @@
 typedef struct {
     bool     touching;
     bool     moving;
-    uint16_t x, y;            // the finger, 0..65535 per axis, 0 = left / top
-    uint16_t rest_x, rest_y;  // it rests while it stays near this point
-    uint32_t rest_us;         // when it was last seen to leave it
+    uint16_t x, y;              // the finger, 0..65535 per axis, 0 = left / top
     int32_t  moved_x, moved_y;  // since the last report
-    float    speed_x, speed_y;  // smoothed, pad units per millisecond
+    float    landed_ms;         // time since the finger came down
+    float    calm_x, calm_y;    // speed over a longer time: does the finger really move?
+    float    speed_x, speed_y;  // speed for the tilt, pad units per millisecond
     uint32_t read_us;
 } switch_pad_camera_t;
 
 // Every input event: where the finger is now.
-void switch_pad_camera_touch(switch_pad_camera_t* p, bool touching, uint16_t x, uint16_t y,
-                             uint32_t now_us);
+void switch_pad_camera_touch(switch_pad_camera_t* p, bool touching, uint16_t x, uint16_t y);
 
 // Once per report to the host. Replaces the stick (128 = center, Y grows downwards)
 // if the pad asks for a stronger tilt, so the real stick always keeps working.
