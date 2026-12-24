@@ -1024,6 +1024,17 @@ uint32_t router_ms_since_activity(void) {
     return platform_time_ms() - s_last_activity_ms;
 }
 
+static volatile uint8_t s_controllers_on = 0;
+
+void router_note_controller_on(void) {
+    s_last_activity_ms = platform_time_ms();
+    s_controllers_on++;
+}
+
+uint8_t router_controllers_on_count(void) {
+    return s_controllers_on;
+}
+
 void router_submit_input(const input_event_t* event) {
     if (!event) return;
     if (route_count == 0) return;

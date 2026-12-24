@@ -80,6 +80,7 @@ set(SRCS
     "${SHARED_SRC}/usb/usbd/switch_pro/switch_pro_proto.c"
     "${SHARED_SRC}/usb/usbd/switch_pro/switch_hd_rumble.c"
     "${SHARED_SRC}/usb/usbd/switch_pro/switch_motion.c"
+    "${SHARED_SRC}/usb/usbd/switch_pro/switch_wake.c"
     "${SHARED_SRC}/usb/usbd/modes/ps3_mode.c"
     "${SHARED_SRC}/usb/usbd/modes/psclassic_mode.c"
     "${SHARED_SRC}/usb/usbd/modes/pcemini_mode.c"

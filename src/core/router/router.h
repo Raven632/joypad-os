@@ -150,6 +150,12 @@ void router_submit_input(const input_event_t* event);
 // across all sources. Used for idle / auto-sleep timeouts.
 uint32_t router_ms_since_activity(void);
 
+// A wireless controller has been switched on: its driver got the first input after
+// a time without one. Somebody pressed its power button, so this counts as activity
+// and wakes a sleeping host. The counter is for outputs with their own wake rules.
+void router_note_controller_on(void);
+uint8_t router_controllers_on_count(void);
+
 // This device's OWN battery (controller-style apps with an onboard LiPo). The
 // router stamps it into output states that have no input-device battery, so the
 // SInput report carries real charge_level/plug_status. percent <0 = no battery.

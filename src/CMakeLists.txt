@@ -268,6 +268,7 @@ set(USB_DEVICE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_pro_proto.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_hd_rumble.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_motion.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_wake.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/ps3_mode.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/psclassic_mode.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/pcemini_mode.c

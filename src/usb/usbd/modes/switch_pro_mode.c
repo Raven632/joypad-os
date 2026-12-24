@@ -12,6 +12,10 @@
 #include "descriptors/switch_pro_descriptors.h"
 #include "platform/platform.h"
 #include "switch_pro/switch_pro_proto.h"
+#include "switch_pro/switch_wake.h"
+#include "core/buttons.h"
+#include "core/router/router.h"
+#include "core/services/leds/leds.h"
 #include <string.h>
 
 static switch_pro_t pro;
@@ -26,6 +30,15 @@ static bool was_mounted;
 static uint8_t rumble_count;
 static uint32_t last_rumble_ms;
 
+static switch_wake_t wake;
+
+// The light says what happens while the host sleeps. A console shows nothing, so
+// this is the only way to tell why it does not wake up.
+typedef enum { LIGHT_MODE, LIGHT_ASLEEP, LIGHT_RESUME_SENT, LIGHT_RECONNECTED } light_t;
+#define LIGHT_RESULT_MS 4000
+static light_t light;
+static uint32_t light_since_ms;
+
 static void switch_pro_mode_init(void)
 {
     char serial[17];
@@ -37,11 +50,15 @@ static void switch_pro_mode_init(void)
     report_waiting = false;
     was_mounted = false;
     rumble_count = pro.rumble_count;
+    switch_wake_init(&wake, router_controllers_on_count());
+    light = LIGHT_MODE;
 }
 
+// Always: send_report() only stores the state, and the Home button must get
+// through while the host sleeps.
 static bool switch_pro_mode_is_ready(void)
 {
-    return tud_ready();
+    return true;
 }
 
 // Only remembers the state: switch_pro_mode_task() sends it.
@@ -104,8 +121,56 @@ static void stop_abandoned_rumble(void)
     if (!tud_ready() || now - last_rumble_ms > RUMBLE_TIMEOUT_MS) switch_pro_stop_rumble(&pro);
 }
 
+static void set_light(light_t next)
+{
+    light_since_ms = platform_time_ms();
+    if (light == next) return;
+    light = next;
+
+    uint8_t r, g, b;
+    switch (next) {
+        case LIGHT_ASLEEP:      leds_set_color(0, 0, 24); break;  // blue
+        case LIGHT_RESUME_SENT: leds_set_color(0, 48, 0); break;  // green
+        case LIGHT_RECONNECTED: leds_set_color(48, 0, 0); break;  // red: the host forbids the signal or ignores it
+        default:
+            usbd_get_mode_color(USB_OUTPUT_MODE_SWITCH_PRO, &r, &g, &b);
+            leds_set_color(r, g, b);
+            break;
+    }
+}
+
+static void wake_host(void)
+{
+    uint32_t now = platform_time_ms();
+    bool host_active = tud_mounted() && !tud_suspended();
+
+    switch (switch_wake_update(&wake, host_active, (input.buttons & JP_BUTTON_A1) != 0,
+                               router_controllers_on_count(), now)) {
+        case SWITCH_WAKE_RESUME:
+            if (tud_remote_wakeup()) set_light(LIGHT_RESUME_SENT);
+            else switch_wake_refused(&wake, now);
+            return;
+        case SWITCH_WAKE_DISCONNECT:
+            tud_disconnect();
+            set_light(LIGHT_RECONNECTED);
+            return;
+        case SWITCH_WAKE_CONNECT:
+            tud_connect();
+            return;
+        default:
+            break;
+    }
+
+    bool showing_result = (light == LIGHT_RESUME_SENT || light == LIGHT_RECONNECTED) &&
+                          now - light_since_ms < LIGHT_RESULT_MS;
+    if (showing_result) return;
+    set_light(!host_active && wake.host_seen ? LIGHT_ASLEEP : LIGHT_MODE);
+}
+
 static void switch_pro_mode_task(void)
 {
+    wake_host();
+
     bool mounted = tud_mounted();
     if (mounted && !was_mounted) {
         switch_pro_connect(&pro);

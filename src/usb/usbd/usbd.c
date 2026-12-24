@@ -805,6 +805,9 @@ static bool     usbd_wake_armed = true;   // first attempt of a suspend is immed
 
 static void usbd_try_remote_wakeup(void)
 {
+    // Switch Pro mode has stricter rules of its own, see switch_pro/switch_wake.h.
+    if (output_mode == USB_OUTPUT_MODE_SWITCH_PRO) return;
+
     if (!tud_suspended()) {
         usbd_wake_armed = true;  // re-arm for the next suspend
         return;

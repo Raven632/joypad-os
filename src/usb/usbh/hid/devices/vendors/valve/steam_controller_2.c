@@ -330,6 +330,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         },
     };
     router_submit_input(&event);
+    if (!has_input[dev_addr][instance]) router_note_controller_on();
     has_input[dev_addr][instance] = true;
 
     prev_buttons_lo[dev_addr][instance] = (uint8_t)(buttons & 0xFF);
