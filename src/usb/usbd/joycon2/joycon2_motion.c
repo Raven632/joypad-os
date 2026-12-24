@@ -3,6 +3,7 @@
 
 #include "joycon2_motion.h"
 #include "../switch_pro/switch_motion.h"
+#include <math.h>
 #include <string.h>
 
 // Without new samples for this long the radio link is down, and repeating the last
@@ -34,6 +35,17 @@ void joycon2_motion_add(joycon2_motion_t* m, const int16_t accel[3], const int16
         m->gyro_sum[i] = (m->samples ? m->gyro_sum[i] : 0) + (float)gyro[from[i].axis] * from[i].sign * dps;
     }
     m->samples++;
+}
+
+void joycon2_motion_hold(joycon2_motion_t* m)
+{
+    // The last value may come from a movement, but something that lies still has exactly 1 g
+    float length = sqrtf(m->accel[0] * m->accel[0] + m->accel[1] * m->accel[1] + m->accel[2] * m->accel[2]);
+    for (int i = 0; i < 3; i++) {
+        m->accel[i] = length > 0.1f ? m->accel[i] / length : i == 2;
+        m->gyro[i] = 0;
+    }
+    m->samples = 0;
 }
 
 // The largest of the four parts is left out and counts as 1, the others follow it in

@@ -282,6 +282,56 @@ static void test_mouse(void)
     NEAR(accel[2], 1, 0.0001);
 }
 
+static void test_hold(void)
+{
+    // Turning and shaken, then the player switches the gyroscope off
+    static const int16_t still[3] = { 0, 0, 0 };
+    for (int round = 0; round < 60; round++) {
+        joycon2_motion_t m = fresh();
+        int16_t a[3] = { (int16_t)(9000 - round * 300), (int16_t)(17000 + round * 90), (int16_t)(round * 250 - 7000) };
+        int16_t g[3] = { (int16_t)(round * 400 - 12000), (int16_t)(9000 - round * 320), (int16_t)(round * 211 - 5000) };
+        for (int i = 0; i < 50; i++) {
+            joycon2_motion_add(&m, a, g, 2000, 2000);
+            joycon2_motion_fill(&m, 3, false, out);
+        }
+        unpack();
+        double before[4], was[3], length = sqrt(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]), dps[3];
+        memcpy(before, q, sizeof(before));
+        memcpy(was, accel, sizeof(was));
+        joycon2_motion_add(&m, a, g, 2000, 2000);  // came in between and must not count
+        joycon2_motion_hold(&m);
+        for (int i = 0; i < 400; i++) {
+            joycon2_motion_fill(&m, 3, false, out);
+            unpack();
+            for (int k = 0; k < 4; k++) NEAR(q[k], before[k], 1e-6);
+            for (int k = 0; k < 3; k++) NEAR(accel[k], was[k] / length, 1e-6);
+        }
+        // On again: it goes on from the same position, without a jump
+        joycon2_motion_add(&m, a, still, 2000, 2000);
+        joycon2_motion_fill(&m, 3, false, out);
+        unpack();
+        for (int k = 0; k < 4; k++) NEAR(q[k], before[k], 1e-6);
+        for (int k = 0; k < 3; k++) NEAR(accel[k], was[k], 1e-6);
+        joycon2_motion_add(&m, a, g, 2000, 2000);
+        joycon2_motion_fill(&m, 4, false, out);
+        unpack();
+        speed(before, 0.005, dps);
+        NEAR(dps[0], g[0] * 2000 / 32768.0, 0.5);
+    }
+    // Nothing measured yet, or in free fall: it lies flat
+    joycon2_motion_t m = fresh();
+    joycon2_motion_hold(&m);
+    joycon2_motion_fill(&m, 3, false, out);
+    unpack();
+    NEAR(accel[0], 0, 1e-6); NEAR(accel[1], 0, 1e-6); NEAR(accel[2], 1, 1e-6); NEAR(q[0], 1, 1e-6);
+    joycon2_motion_add(&m, still, still, 2000, 2000);
+    joycon2_motion_fill(&m, 3, false, out);
+    joycon2_motion_hold(&m);
+    joycon2_motion_fill(&m, 3, false, out);
+    unpack();
+    NEAR(accel[0], 0, 1e-6); NEAR(accel[1], 0, 1e-6); NEAR(accel[2], 1, 1e-6);
+}
+
 int main(void)
 {
     test_start();
@@ -290,6 +340,7 @@ int main(void)
     test_pace();
     test_link_lost();
     test_mouse();
+    test_hold();
     printf("test_joycon2_motion: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -83,6 +83,7 @@ static uint32_t last_rumble_ms[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static uint8_t  batt_level[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];    // 0-100, 0=unknown
 static bool     batt_charging[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static bool     has_input[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // router holds a state from us
+static sc2_off_t off_wish[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // Steam + Y
 #if SC2_DEBUG
 static uint8_t  logged_report_id[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 #endif
@@ -126,6 +127,7 @@ static void sc2_disable_lizard(uint8_t dev_addr, uint8_t instance) {
 // Release what the controller was holding. The router keeps the last report, so
 // powering off with the Steam button would otherwise leave Home pressed.
 static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
+    memset(&off_wish[dev_addr][instance], 0, sizeof(sc2_off_t));
     if (!has_input[dev_addr][instance]) return;  // the puck may repeat its status
     has_input[dev_addr][instance] = false;
     prev_buttons_lo[dev_addr][instance] = 0;
@@ -136,6 +138,7 @@ static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
 static bool sc2_init(uint8_t dev_addr, uint8_t instance) {
     printf("[SC2] mounted dev_addr=%u instance=%u\n", dev_addr, instance);
     prev_buttons_lo[dev_addr][instance] = 0;
+    memset(&off_wish[dev_addr][instance], 0, sizeof(sc2_off_t));
     // 0 forces the first task() tick to send the lizard-disable immediately —
     // sending during mount can race the interface coming up, so defer to task().
     last_lizard_ms[dev_addr][instance] = 0;
@@ -151,6 +154,14 @@ static void sc2_unmount(uint8_t dev_addr, uint8_t instance) {
 #if SC2_DEBUG
     logged_report_id[dev_addr][instance] = 0;
 #endif
+}
+
+// Returns false when the control endpoint is busy: the caller tries again on the next tick.
+static bool sc2_switch_off(uint8_t dev_addr, uint8_t instance) {
+    static uint8_t report[SC2_FEATURE_LEN];  // outlives the control transfer
+    sc2_off_command(report);
+    return tuh_hid_set_report(dev_addr, instance, SC2_FEATURE_REPORT_ID, HID_REPORT_TYPE_FEATURE,
+                              report, sizeof(report));
 }
 
 // Rumble via the HAPTIC_RUMBLE output report (0x80). The magnitude rides entirely
@@ -179,6 +190,13 @@ static void sc2_task(uint8_t dev_addr, uint8_t instance,
         return;
     }
     uint32_t now = platform_time_ms();
+
+    sc2_off_t* off = &off_wish[dev_addr][instance];
+    if (sc2_off_due(off, now)) {
+        if (sc2_switch_off(dev_addr, instance)) sc2_off_sent(off, now);
+        return;
+    }
+    if (sc2_off_quiet(off, now)) return;
 
     // Lizard-disable heartbeat — the firmware re-enables lizard mode on its own,
     // so re-send on an interval to keep the native gamepad stream alive.
@@ -271,6 +289,14 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
     if (sc2_bit(report, 35)) buttons |= JP_BUTTON_L1;  // LB
     if (sc2_bit(report, 39)) buttons |= JP_BUTTON_R2;  // RT full-pull click
     if (sc2_bit(report, 43)) buttons |= JP_BUTTON_L2;  // LT full-pull click
+
+    // A cable keeps the controller powered, so only a wireless one can be switched off
+    uint16_t vid = 0, pid = 0;
+    if (tuh_vid_pid_get(dev_addr, &vid, &pid) && pid == SC2_PID_PUCK) {
+        uint32_t seen = sc2_off_buttons(&off_wish[dev_addr][instance], sc2_button_bits(report), platform_time_ms());
+        if (!(seen & SC2_BUTTON_Y)) buttons &= ~(uint32_t)JP_BUTTON_B4;
+        if (!(seen & SC2_BUTTON_STEAM)) buttons &= ~(uint32_t)JP_BUTTON_A1;
+    }
     // Grip (L5/R5) bits intentionally left unmapped. Trackpad clicks: see touch below.
 
     // --- Trackpads (int16 LE ±32767) → DualSense touchpad space (0..1919 × 0..1079,

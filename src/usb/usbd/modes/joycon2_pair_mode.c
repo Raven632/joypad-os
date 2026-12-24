@@ -81,15 +81,34 @@ static bool pair_is_ready(void)
     return true;
 }
 
+static void save_back_buttons(void)
+{
+    flash_t* settings = flash_get_settings();
+    if (!settings) return;
+    switch_back_store(&back, settings->back_buttons);
+    flash_save(settings);
+}
+
+// There is no other mode to change to, so the short combination switches things off and on
+static void toggle(void)
+{
+    uint8_t before = back.off;
+    if (!switch_back_toggle(&back, platform_time_ms())) return;
+    save_back_buttons();
+    uint8_t now_off = back.off & ~before;
+    if (now_off & SWITCH_OFF_GYRO) {
+        joycon2_motion_hold(&halves[HUB_SLOT_RIGHT].joycon.motion);
+        joycon2_motion_hold(&halves[HUB_SLOT_LEFT].joycon.motion);
+    }
+    if (now_off & SWITCH_OFF_MOUSE) memset(&mouse, 0, sizeof(mouse));
+}
+
 static void use_buttons(uint32_t buttons)
 {
-    // There is no other mode to change to: SWITCH_BACK_SWAP is left out
-    if (switch_back_update(&back, buttons, platform_time_ms()) == SWITCH_BACK_CHANGED) {
-        flash_t* settings = flash_get_settings();
-        if (settings) {
-            switch_back_store(&back, settings->back_buttons);
-            flash_save(settings);
-        }
+    switch (switch_back_update(&back, buttons, platform_time_ms())) {
+        case SWITCH_BACK_SWAP:    toggle(); break;
+        case SWITCH_BACK_CHANGED: save_back_buttons(); break;
+        default: break;
     }
     buttons_now = switch_back_apply(&back, buttons);
 }
@@ -97,7 +116,7 @@ static void use_buttons(uint32_t buttons)
 // Both halves are one controller here and turn together.
 static void use_motion(const input_event_t* event)
 {
-    if (!event->has_motion) return;
+    if (!event->has_motion || back.off & SWITCH_OFF_GYRO) return;
     int16_t accel[3], gyro[3];
     memcpy(accel, event->accel, sizeof(accel));
     memcpy(gyro, event->gyro, sizeof(gyro));
@@ -120,8 +139,9 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
     stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;
     stick_y[HUB_SLOT_RIGHT] = profile_out->right_y;
-    switch_pad_mouse_touch(&mouse, platform_time_us(), event->has_touch && event->touch[1].active,
-                           event->has_touch && event->touch[1].clicked,
+    bool pad = event->has_touch && !(back.off & SWITCH_OFF_MOUSE);
+    switch_pad_mouse_touch(&mouse, platform_time_us(), pad && event->touch[1].active,
+                           pad && event->touch[1].clicked,
                            event->touch[1].x, event->touch[1].y);
     switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
                             event->has_touch && event->touch[0].clicked,
@@ -133,6 +153,7 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
 static uint8_t rumble_of(uint8_t slot, uint8_t own)
 {
     uint8_t strength = joycon2_rumble_now(&halves[slot].joycon.rumble, platform_time_us());
+    if (back.off & SWITCH_OFF_RUMBLE) strength = 0;
     return strength > own ? strength : own;
 }
 
@@ -319,6 +340,10 @@ static const char* text_of(uint8_t slot, uint8_t index)
         snprintf(text, sizeof(text), "S%lu,%lu,%lu/%lu,%lu,%lu none%lu,%lx", (unsigned long)s->setup_tokens[0], (unsigned long)s->setup_tokens[1],
                  (unsigned long)s->setup_tokens[2], (unsigned long)s->setups[0], (unsigned long)s->setups[1], (unsigned long)s->setups[2],
                  (unsigned long)s->nobody, (unsigned long)s->nobody_found);
+        return text;
+    }
+    if (index == 0xE5) {
+        snprintf(text, sizeof(text), "off%u", back.off);
         return text;
     }
     if (index == 0xE4) {

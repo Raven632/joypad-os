@@ -198,6 +198,48 @@ static void test_jobs(void)
     CHECK(press(0) == SWITCH_BACK_NOTHING && buzzes(0, &on_ms) == 0);
 }
 
+static void test_toggle(void)
+{
+    static const uint8_t what[4] = { 0, SWITCH_OFF_GYRO, SWITCH_OFF_RUMBLE, SWITCH_OFF_MOUSE };  // L4 R4 L5 R5
+    uint32_t on_ms;
+    switch_back_init(&back, NULL);
+    press(0);
+    begin_choice(1);
+    CHECK(press(JP_BUTTON_DU) == SWITCH_BACK_CHANGED);  // a job and the switches share the settings
+    press(0);
+    CHECK(back.off == 0);
+    now += 1000;
+
+    uint8_t expected = 0;
+    for (int round = 0; round < 40; round++) {
+        int i = (round * 7 + round / 4) & 3;
+        press(back_button[i]);
+        press(back_button[i] | CAPTURE);
+        CHECK(press(back_button[i]) == SWITCH_BACK_SWAP && back.off == expected);
+        expected ^= what[i];
+        CHECK(switch_back_toggle(&back, now) == (what[i] != 0) && back.off == expected);
+        // One buzz = off, two = on, none = nothing belongs to it
+        CHECK(buzzes(back_button[i], &on_ms) == (!what[i] ? 0 : expected & what[i] ? 1 : 2) && on_ms < 400);
+        press(0);
+        restart();
+        CHECK(back.off == expected && back.job[0] == 0 && back.job[1] == 13 && back.job[2] == 0 && back.job[3] == 0);
+    }
+    CHECK(1u << (back.job[1] - 1) == JP_BUTTON_DU);
+
+    // Several back buttons mean none of them
+    press(JP_BUTTON_R4 | JP_BUTTON_L5 | CAPTURE);
+    CHECK(press(0) == SWITCH_BACK_SWAP && !switch_back_toggle(&back, now) && back.off == expected);
+
+    // Every state survives the settings, and nonsense in them switches nothing off
+    for (uint32_t bits = 0; bits < 16; bits++) {
+        uint8_t stored[3] = { 0, 0, (uint8_t)(bits << 4) }, again[3];
+        switch_back_init(&back, stored);
+        CHECK(back.off == (bits < 8 ? bits : 0));
+        switch_back_store(&back, again);
+        CHECK(!memcmp(stored, again, 3) == (bits < 8));
+    }
+}
+
 static void test_storage(void)
 {
     // Whatever the settings contain, only real buttons come out
@@ -223,6 +265,7 @@ int main(void)
     test_swap();
     now = UINT32_MAX - 5000;
     test_jobs();
+    test_toggle();
     test_storage();
     printf("switch_back: %d checks, %d failed\n", checks, failures);
     return failures != 0;

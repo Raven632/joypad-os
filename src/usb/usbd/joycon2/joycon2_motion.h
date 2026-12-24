@@ -41,6 +41,10 @@ void joycon2_motion_reset(joycon2_motion_t* m);
 void joycon2_motion_add(joycon2_motion_t* m, const int16_t accel[3], const int16_t gyro[3],
                         uint16_t accel_range, uint16_t gyro_range);
 
+// The player has switched the gyroscope off: from now on, and until the next sample, the
+// controller lies still in the position it has.
+void joycon2_motion_hold(joycon2_motion_t* m);
+
 // The data for the next report, which is that many ticks later than the last one. A
 // mouse lies on its side and does not turn: the console leaves mouse mode otherwise.
 // Afterwards the position goes on from where it was, without a jump.

@@ -9,6 +9,8 @@
 #define JOB_COUNT 18  // JP_BUTTON_B1 to JP_BUTTON_A2: all that the console has
 #define JOB_MASK ((1u << JOB_COUNT) - 1)
 #define JOB_BITS 5
+#define OFF_SHIFT (SWITCH_BACK_COUNT * JOB_BITS)  // four bits are left there, the last one is always 0
+#define OFF_MASK (SWITCH_OFF_GYRO | SWITCH_OFF_RUMBLE | SWITCH_OFF_MOUSE)
 #define BUZZ_MAX_MS 700
 
 static const uint32_t back[SWITCH_BACK_COUNT] = { JP_BUTTON_L4, JP_BUTTON_R4, JP_BUTTON_L5, JP_BUTTON_R5 };
@@ -24,11 +26,13 @@ void switch_back_init(switch_back_t* b, const uint8_t stored[SWITCH_BACK_STORED_
         uint8_t job = (packed >> (i * JOB_BITS)) & ((1u << JOB_BITS) - 1);
         if (job <= JOB_COUNT) b->job[i] = job;
     }
+    uint32_t off = packed >> OFF_SHIFT;
+    if (off <= OFF_MASK) b->off = (uint8_t)off;
 }
 
 void switch_back_store(const switch_back_t* b, uint8_t stored[SWITCH_BACK_STORED_LEN])
 {
-    uint32_t packed = 0;
+    uint32_t packed = (uint32_t)b->off << OFF_SHIFT;
     for (int i = 0; i < SWITCH_BACK_COUNT; i++) packed |= (uint32_t)b->job[i] << (i * JOB_BITS);
     for (int i = 0; i < SWITCH_BACK_STORED_LEN; i++) stored[i] = (uint8_t)(packed >> (8 * i));
 }
@@ -94,6 +98,18 @@ switch_back_event_t switch_back_update(switch_back_t* b, uint32_t buttons, uint3
             break;
     }
     return event;
+}
+
+bool switch_back_toggle(switch_back_t* b, uint32_t now_ms)
+{
+    static const uint8_t what[SWITCH_BACK_COUNT] = { 0, SWITCH_OFF_GYRO, SWITCH_OFF_RUMBLE, SWITCH_OFF_MOUSE };
+    for (int i = 0; i < SWITCH_BACK_COUNT; i++) {
+        if (b->held != back[i] || !what[i]) continue;
+        b->off ^= what[i];
+        start_buzz(b, b->off & what[i] ? SWITCH_BACK_BUZZ_ONCE : SWITCH_BACK_BUZZ_TWICE, now_ms);
+        return true;
+    }
+    return false;
 }
 
 uint32_t switch_back_apply(const switch_back_t* b, uint32_t buttons)

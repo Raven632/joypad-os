@@ -6,8 +6,72 @@
 #include <stdio.h>
 #include <string.h>
 
+static int failed, checks;
+#define CHECK(condition) do { \
+    checks++; \
+    if (!(condition)) { failed++; printf("%s:%d: %s\n", __FILE__, __LINE__, #condition); } \
+} while (0)
+
+#define Y     SC2_BUTTON_Y
+#define STEAM SC2_BUTTON_STEAM
+#define BOTH  (Y | STEAM)
+#define A     0x00000001u
+
+static void test_off(uint32_t start)
+{
+    // Bits as in SDL's TritonButtons: Y is bit 3 of byte 2, Steam bit 0 of byte 4
+    static const uint8_t y[6] = { 0x42, 0, 0x08, 0, 0, 0 }, steam[6] = { 0x42, 0, 0, 0, 0x01, 0 };
+    CHECK(sc2_button_bits(y) == Y && sc2_button_bits(steam) == STEAM);
+
+    for (int order = 0; order < 2; order++) {
+        sc2_off_t off = { 0 };
+        uint32_t now = start, first = order ? Y : STEAM;
+
+        // One of them alone is an ordinary button, however long it is held
+        for (int i = 0; i < 6000; i += 4, now += 4) {
+            CHECK(sc2_off_buttons(&off, first | A, now) == (first | A));
+            CHECK(!sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+        }
+        // Both: hidden at once, the command after half a second, others stay visible
+        uint32_t since = now;
+        for (; now - since < SC2_OFF_HOLD_MS; now++) {
+            CHECK(sc2_off_buttons(&off, BOTH | A, now) == A && !sc2_off_due(&off, now));
+        }
+        for (int i = 0; i < 50; i++, now++) {  // wanted until it is on its way
+            CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+        }
+        sc2_off_sent(&off, now);
+        for (uint32_t sent = now; now - sent < SC2_OFF_QUIET_MS; now++) {
+            CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && !sc2_off_due(&off, now) && sc2_off_quiet(&off, now));
+        }
+        // It did not listen: everything goes on, but only once for each time they are held
+        CHECK(!sc2_off_quiet(&off, now) && sc2_off_buttons(&off, BOTH, now + 9000) == 0 && !sc2_off_due(&off, now + 9000));
+        CHECK(sc2_off_buttons(&off, first, now + 9001) == 0);
+        CHECK(sc2_off_buttons(&off, 0, now + 9002) == 0 && sc2_off_buttons(&off, first, now + 9003) == first);
+        CHECK(sc2_off_buttons(&off, BOTH, now + 9004) == 0 && !sc2_off_due(&off, now + 9004));
+        CHECK(sc2_off_due(&off, now + 9004 + SC2_OFF_HOLD_MS));
+    }
+
+    // Let go too early: nothing is sent, and the other one stays hidden until it is let go, too
+    sc2_off_t off = { 0 };
+    CHECK(sc2_off_buttons(&off, BOTH, start) == 0);
+    CHECK(sc2_off_buttons(&off, STEAM, start + SC2_OFF_HOLD_MS - 1) == 0);
+    CHECK(!sc2_off_due(&off, start + 5000) && sc2_off_buttons(&off, STEAM, start + 5000) == 0);
+    CHECK(sc2_off_buttons(&off, STEAM | Y, start + 5001) == 0 && !sc2_off_due(&off, start + 5001 + SC2_OFF_HOLD_MS - 1));
+    CHECK(sc2_off_buttons(&off, Y, start + 5002) == 0 && sc2_off_buttons(&off, Y | STEAM, start + 5003) == 0);
+    CHECK(sc2_off_buttons(&off, 0, start + 5004) == 0 && sc2_off_buttons(&off, Y, start + 5005) == Y);
+
+    // 01 9F 04 "off!", filled up to 64 bytes
+    uint8_t report[SC2_FEATURE_LEN], expected[64] = { 0x01, 0x9F, 0x04, 0x6F, 0x66, 0x66, 0x21 };
+    memset(report, 0xAA, sizeof(report));
+    sc2_off_command(report);
+    CHECK(sizeof(report) == 64 && !memcmp(report, expected, 64));
+}
+
 int main(void)
 {
+    test_off(0);
+    test_off(UINT32_MAX - 7000);  // the clock starts again from zero after 49 days
     static const struct { uint8_t report[2]; uint16_t len; bool gone; } cases[] = {
         { { 0x79, 1 }, 2, true },   { { 0x46, 1 }, 2, true },
         { { 0x79, 2 }, 2, false },  { { 0x46, 2 }, 2, false },  // connected
@@ -16,7 +80,6 @@ int main(void)
         { { 0x42, 1 }, 2, false },  // state report
         { { 0x43, 1 }, 2, false },  // battery: discharging
     };
-    int failed = 0;
     int count = (int)(sizeof(cases) / sizeof(cases[0]));
 
     // MsgHapticRumble: type, intensity, left speed and gain, right speed and gain
@@ -39,6 +102,6 @@ int main(void)
             failed++;
         }
     }
-    printf("steam_controller_2: %d checks, %d failed\n", count + 2, failed);
+    printf("steam_controller_2: %d checks, %d failed\n", count + 2 + checks, failed);
     return failed != 0;
 }

@@ -65,6 +65,64 @@ static inline void sc2_rumble_payload(uint8_t left, uint8_t right, uint8_t p[SC2
     p[6] = p[7] = right;
 }
 
+// Steam + Y held together switches the controller off, the combination Steam uses. By
+// itself the controller only knows Steam held for about 5 seconds.
+#define SC2_BUTTON_Y     0x00000008u
+#define SC2_BUTTON_STEAM 0x00010000u
+#define SC2_OFF_BUTTONS  (SC2_BUTTON_Y | SC2_BUTTON_STEAM)
+#define SC2_OFF_HOLD_MS  500   // not by accident
+#define SC2_OFF_QUIET_MS 3000  // nothing else is sent then. If it is still on after that, it did not listen
+
+typedef struct {
+    bool     held;       // both, since since_ms
+    bool     sent;       // the command, at sent_ms
+    uint32_t since_ms;
+    uint32_t sent_ms;
+    uint32_t hidden;     // of the two, from the host, each until it is let go
+} sc2_off_t;
+
+// Every state report. Returns the buttons that the host may see.
+static inline uint32_t sc2_off_buttons(sc2_off_t* off, uint32_t bits, uint32_t now_ms)
+{
+    bool both = (bits & SC2_OFF_BUTTONS) == SC2_OFF_BUTTONS;
+    if (both && !off->held) {
+        off->since_ms = now_ms;
+        off->sent = false;
+        off->hidden = SC2_OFF_BUTTONS;
+    }
+    off->held = both;
+    off->hidden &= bits;
+    return bits & ~off->hidden;
+}
+
+// Whether the command has to go out now: until sc2_off_sent()
+static inline bool sc2_off_due(const sc2_off_t* off, uint32_t now_ms)
+{
+    return off->held && !off->sent && now_ms - off->since_ms >= SC2_OFF_HOLD_MS;
+}
+
+static inline void sc2_off_sent(sc2_off_t* off, uint32_t now_ms)
+{
+    off->sent = true;
+    off->sent_ms = now_ms;
+}
+
+static inline bool sc2_off_quiet(const sc2_off_t* off, uint32_t now_ms)
+{
+    return off->sent && now_ms - off->sent_ms < SC2_OFF_QUIET_MS;
+}
+
+// The command: a feature report that starts with its ID. ID_TURN_OFF_CONTROLLER is in SDL's
+// controller_constants.h, what follows was seen from Steam (OpenPuck docs/PROTOCOL.md) and
+// tried with a puck (slaydin91/SteamControllerOff, ddeverill/SteamlessController #115).
+#define SC2_FEATURE_REPORT_ID 1
+#define SC2_FEATURE_LEN       64
+static inline void sc2_off_command(uint8_t report[SC2_FEATURE_LEN])
+{
+    static const uint8_t command[7] = { SC2_FEATURE_REPORT_ID, 0x9F, 4, 'o', 'f', 'f', '!' };
+    for (int i = 0; i < SC2_FEATURE_LEN; i++) report[i] = i < (int)sizeof(command) ? command[i] : 0;
+}
+
 extern DeviceInterface steam_controller_2_interface;
 
 #endif // STEAM_CONTROLLER_2_H
