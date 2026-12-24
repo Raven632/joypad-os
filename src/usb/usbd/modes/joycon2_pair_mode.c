@@ -7,6 +7,7 @@
 
 #include "../usbd_mode.h"
 #include "../usbd.h"
+#include "../motion_source.h"
 #include "descriptors/joycon2_descriptors.h"
 #include "hub/hub_usb.h"
 #include "joycon2/joycon2_proto.h"
@@ -38,6 +39,11 @@ static switch_pad_mouse_t mouse;    // the right trackpad
 static switch_pad_scroll_t scroll;  // the left one steps through menus
 static switch_back_t back;          // the back buttons
 #define BACK_BUZZ_STRENGTH 180
+
+// A mouse on the table does not turn, so the gyroscope of the right half rests as long.
+// That must end soon after the finger has left the pad.
+#define MOUSE_REST_US  1500000
+#define STICK_MOVED    40
 
 static uint8_t left_device[sizeof(joycon2_device_descriptor)];
 static uint8_t left_report[sizeof(joycon2_report_descriptor)];
@@ -88,6 +94,22 @@ static void use_buttons(uint32_t buttons)
     buttons_now = switch_back_apply(&back, buttons);
 }
 
+// Both halves are one controller here and turn together.
+static void use_motion(const input_event_t* event)
+{
+    if (!event->has_motion) return;
+    int16_t accel[3], gyro[3];
+    memcpy(accel, event->accel, sizeof(accel));
+    memcpy(gyro, event->gyro, sizeof(gyro));
+    if (motion_source_is_sc2(event->dev_addr, event->instance)) {
+        motion_sc2_to_ds4_frame(accel);
+        motion_sc2_to_ds4_frame(gyro);
+    }
+    for (int slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
+        joycon2_motion_add(&halves[slot].joycon.motion, accel, gyro, event->accel_range, event->gyro_range);
+    }
+}
+
 // Only remembers the state: pair_task() sends it.
 static bool pair_send_report(uint8_t player_index, const input_event_t* event,
                              const profile_output_t* profile_out, uint32_t buttons)
@@ -104,13 +126,22 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
                             event->has_touch && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
+    use_motion(event);
     return true;
 }
 
-// Only the answers to the back buttons: the console's vibration is not passed on yet.
+static uint8_t rumble_of(uint8_t slot, uint8_t own)
+{
+    uint8_t strength = joycon2_rumble_now(&halves[slot].joycon.rumble, platform_time_us());
+    return strength > own ? strength : own;
+}
+
+// The strength at this moment, every time: a missed "stop" would leave a motor running.
 static bool pair_get_feedback(output_feedback_t* fb)
 {
-    fb->rumble_left = fb->rumble_right = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
+    uint8_t own = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
+    fb->rumble_left = rumble_of(HUB_SLOT_LEFT, own);
+    fb->rumble_right = rumble_of(HUB_SLOT_RIGHT, own);
     fb->dirty = true;
     return true;
 }
@@ -145,6 +176,18 @@ static void send_reply(uint8_t slot)
     if (h->reply_len && hub_usb_send(slot, HUB_EP2_IN, h->reply, h->reply_len)) h->reply_len = 0;
 }
 
+static bool stick_moved(uint8_t slot)
+{
+    int dx = stick_x[slot] - 128, dy = stick_y[slot] - 128;
+    return dx > STICK_MOVED || dx < -STICK_MOVED || dy > STICK_MOVED || dy < -STICK_MOVED;
+}
+
+static void lift_mouse(uint32_t now_us)
+{
+    if (mouse.touching) return;
+    if (stick_moved(HUB_SLOT_RIGHT) || now_us - mouse.used_us >= MOUSE_REST_US) mouse.in_use = false;
+}
+
 static void send_report(uint8_t slot)
 {
     if (!halves[slot].joycon.reports_on || !hub_usb_can_send(slot, HUB_EP1_IN)) return;
@@ -153,6 +196,7 @@ static void send_report(uint8_t slot)
     if (slot == HUB_SLOT_LEFT) {
         now.buttons = switch_pad_scroll_apply(&scroll, now_us, now.buttons);
     } else {
+        lift_mouse(now_us);
         now.on_surface = switch_pad_mouse_take(&mouse, now_us, &now.dx, &now.dy);
         if (mouse.clicked) now.buttons |= JP_BUTTON_R1;  // the left button of the mouse
     }
@@ -211,8 +255,9 @@ void hub_usb_configured_cb(uint8_t slot)
 
 void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len)
 {
-    if (channel != HUB_EP2_OUT) return;  // vibration
     half_t* h = &halves[slot];
+    if (channel == HUB_EP1_OUT) joycon2_output(&h->joycon, data, len, platform_time_us());
+    if (channel != HUB_EP2_OUT) return;
     uint8_t reply[JOYCON2_REPLY_MAX];
     uint16_t answered = joycon2_command(&h->joycon, data, len, reply);
     if (!answered) return;

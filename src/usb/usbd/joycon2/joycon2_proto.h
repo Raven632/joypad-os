@@ -13,6 +13,8 @@
 #ifndef JOYCON2_PROTO_H
 #define JOYCON2_PROTO_H
 
+#include "joycon2_motion.h"
+#include "joycon2_rumble.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -50,6 +52,8 @@ typedef struct {
     uint32_t motion_us;
     uint32_t motion_rest_us;
     uint16_t motion_ticks;
+    joycon2_motion_t motion;  // one of a pair only: whoever has the sensors adds samples here
+    joycon2_rumble_t rumble;
 } joycon2_t;
 
 // A single right Joy-Con 2
@@ -63,6 +67,9 @@ void joycon2_connect(joycon2_t* s);
 
 // A command from the bulk interface. Returns the length of the reply, 0 = none.
 uint16_t joycon2_command(joycon2_t* s, const uint8_t* data, uint16_t len, uint8_t reply[JOYCON2_REPLY_MAX]);
+
+// A report from the host: vibration. The strength is in joycon2_rumble_now().
+void joycon2_output(joycon2_t* s, const uint8_t* data, uint16_t len, uint32_t now_us);
 
 // Vendor control requests to the device. Returns the length, 0 = unknown request.
 #define JOYCON2_REQUEST_DEVICE_INFO  0x02

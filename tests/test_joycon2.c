@@ -431,6 +431,48 @@ static void test_pair(void)
         CHECK(report[i ? 14 : 15] == 30 && report[13] == 0x16);
         CHECK(report[9] == 5 && report[10] == 0 && report[11] == 0xFD && report[12] == 0xFF);
     }
+
+    // The motion data are live here. On the table they stand still, see test_joycon2_motion.c.
+    static const int16_t flat[3] = { 0, 8192, 0 }, turn[3] = { 0, 500, 0 };
+    uint32_t t = 5004000;
+    for (int i = 0; i < 2; i++) {
+        uint8_t last[JOYCON2_REPORT_LEN];
+        int moved[2] = { 0, 0 };
+        for (int k = 0; k < 200; k++) {
+            in.on_surface = k < 100;
+            memcpy(last, report, sizeof(last));
+            joycon2_motion_add(&half[i].motion, flat, turn, 4000, 2000);
+            joycon2_report(&half[i], &in, t += 4000, report);
+            const int at = i ? 19 : 20;
+            if (k % 100) moved[k / 100] += memcmp(&last[at], &report[at], JOYCON2_MOTION_LEN) != 0;
+            CHECK(report[at - 1] == 0x0C && report[at - 5] == 30 && report[at + JOYCON2_MOTION_LEN] == 0);
+        }
+        CHECK(moved[0] == 0 && moved[1] == 99);
+        CHECK(half[i].motion.rotation[2] > 0);
+        joycon2_connect(&half[i]);
+        CHECK(half[i].motion.rotation[2] == 0 && half[i].motion.rotation[3] == 1);
+    }
+
+    // They are free of the errors a real gyroscope has, so there is nothing to correct
+    for (int i = 0; i < 2; i++) {
+        uint8_t request[16] = { 0x02, 0x91, 0, 0x04, 0, 8, 0, 0, 0x40, 0x7E, 0, 0, 0x40, 0x30, 0x01, 0 };
+        CHECK(joycon2_command(&half[i], request, 16, reply) >= 8 + 8 + 16);
+        CHECK(reply[16 + 2] == (i ? 0xD4 : 0xCC) && reply[16 + 3] == 0x41);  // temperature
+        for (int k = 4; k < 16; k++) CHECK(reply[16 + k] == 0);
+    }
+
+    // Vibration, every half its own
+    uint8_t rumble[64] = { 0x01, 0x51, 0x87, 0xFD, 0x2F, 0x11, 0x00 };
+    joycon2_output(&half[1], rumble, sizeof(rumble), 1000);
+    CHECK(joycon2_rumble_now(&half[1].rumble, 1000) == 255 && joycon2_rumble_now(&half[0].rumble, 1000) == 0);
+    uint8_t play[12] = { 0x0A, 0x91, 0, 0x02, 0, 4, 0, 0, 0x03 };
+    CHECK(joycon2_command(&half[0], play, 12, reply) == 12 && reply[8] == 3);
+    CHECK(joycon2_rumble_now(&half[0].rumble, 1000) > 0);
+    play[3] = 0x08;  // meaning unknown: received, not played
+    joycon2_connect(&half[0]);
+    CHECK(joycon2_command(&half[0], play, 12, reply) == 8 && joycon2_rumble_now(&half[0].rumble, 1000) == 0);
+    joycon2_connect(&half[1]);
+    CHECK(joycon2_rumble_now(&half[1].rumble, 1000) == 0);
 }
 
 int main(void)

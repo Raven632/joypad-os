@@ -80,6 +80,8 @@ static const uint8_t flash_13100[] = {
 static const uint8_t left_13040[] = {
     0x60, 0x7d, 0xd4, 0x41, 0x00, 0x3c, 0x49, 0x3b, 0xdb, 0xbf, 0xf3, 0x3b, 0xab, 0x41, 0x89, 0xbb,
 };
+// A half of a pair sends its position ready made: nothing is left for the host to correct
+static const uint8_t no_gyro_error[12] = { 0 };
 static const uint8_t left_13060[] = { 0x64, 0x09, 0x00, 0x00 };
 static const uint8_t left_130a8[] = { 0xfd, 0x27, 0x85, 0xa6, 0x44, 0x4a, 0xba, 0x64, 0x4c };  // the rest of 13080 is the same
 static const uint8_t left_13100[] = {
@@ -135,6 +137,7 @@ static void read_flash(const joycon2_t* s, uint32_t address, uint8_t* out, uint8
         overlay(out, address, len, 0x130A8, left_130a8, sizeof(left_130a8));
         overlay(out, address, len, 0x13100, left_13100, sizeof(left_13100));
     }
+    if (s->upright) overlay(out, address, len, 0x13044, no_gyro_error, sizeof(no_gyro_error));
 }
 
 // ============================================================================
@@ -335,6 +338,7 @@ static uint16_t answer(joycon2_t* s, uint8_t command, uint8_t sub, const uint8_t
             }
             return 0;
         case CMD_VIBRATION:
+            if (sub == 0x02) joycon2_rumble_sample(&s->rumble, arg[0]);
             data[0] = arg[0];
             return sub == 0x02 ? 4 : 0;
         case CMD_BATTERY:
@@ -391,6 +395,11 @@ uint16_t joycon2_command(joycon2_t* s, const uint8_t* data, uint16_t len, uint8_
     return (uint16_t)(HEADER_LEN + answer_len);
 }
 
+void joycon2_output(joycon2_t* s, const uint8_t* data, uint16_t len, uint32_t now_us)
+{
+    joycon2_rumble_report(&s->rumble, data, len, now_us);
+}
+
 uint16_t joycon2_request(const joycon2_t* s, uint8_t request, uint8_t out[64])
 {
     if (request == JOYCON2_REQUEST_DEVICE_INFO) {
@@ -422,17 +431,17 @@ uint16_t joycon2_request(const joycon2_t* s, uint8_t request, uint8_t out[64])
 #define REPORT_SURFACE  13
 #define REPORT_MOTION   15    // length, then the data. One byte earlier in a left one.
 
-// The data are packed in a way nobody has published, so these are two samples from a real
-// Joy-Con 2: one held still, one lying on the table as a mouse. The console leaves mouse
-// mode when they show a turn, so the second one stays as long as the mouse is on the table.
-#define MOTION_TICK_US  1250
+// A single half has no real motion data yet, but two samples from a real Joy-Con 2: one held
+// still, one lying on the table as a mouse. The console leaves mouse mode when they show a
+// turn, so the second one stays as long as the mouse is on the table.
+#define MOTION_TICK_US  JOYCON2_MOTION_TICK_US
 #define MOTION_MOST     36
 #define MOTION_FORMAT   0x0C
-static const uint8_t motion_still[26] = {
+static const uint8_t motion_still[JOYCON2_MOTION_LEN] = {
     0x00, 0x22, 0x61, 0xFE, 0x01, 0x10, 0xD2, 0x1B, 0x01, 0x55, 0x74, 0x80, 0x68,
     0x2B, 0x77, 0x06, 0x70, 0x8F, 0xA0, 0xF3, 0x60, 0xEF, 0x3F, 0x08, 0xE0, 0x03,
 };
-static const uint8_t motion_on_table[26] = {
+static const uint8_t motion_on_table[JOYCON2_MOTION_LEN] = {
     0x03, 0x14, 0x99, 0xA1, 0x00, 0x82, 0xF3, 0xD2, 0x01, 0xE5, 0x22, 0x6F, 0x10,
     0xB8, 0xBE, 0x0F, 0x8E, 0xC8, 0x99, 0xFE, 0x9C, 0xF8, 0x56, 0xFF, 0x00, 0x04,
 };
@@ -534,12 +543,13 @@ static void motion(joycon2_t* s, bool on_surface, uint32_t now_us, uint8_t* out)
     s->motion_us = now_us;
     s->motion_ticks = (uint16_t)((s->motion_ticks + ticks) & 0x0FFF);
 
-    out[0] = 4 + sizeof(motion_still);
+    out[0] = 4 + JOYCON2_MOTION_LEN;
     out[1] = (uint8_t)s->motion_ticks;
     out[2] = (uint8_t)((s->motion_ticks >> 8) | (ticks << 4));
     out[3] = (uint8_t)(ticks >> 4);
     out[4] = MOTION_FORMAT;
-    memcpy(&out[5], on_surface ? motion_on_table : motion_still, sizeof(motion_still));
+    if (s->upright) joycon2_motion_fill(&s->motion, ticks, on_surface, &out[5]);
+    else memcpy(&out[5], on_surface ? motion_on_table : motion_still, JOYCON2_MOTION_LEN);
 }
 
 void joycon2_report(joycon2_t* s, const joycon2_input_t* in, uint32_t now_us, uint8_t out[JOYCON2_REPORT_LEN])
@@ -584,6 +594,7 @@ void joycon2_connect(joycon2_t* s)
     s->left = old.left;
     s->upright = old.upright;
     memcpy(s->address, old.address, sizeof(s->address));
+    joycon2_motion_reset(&s->motion);
     s->reports_on = true;
     s->feature_mask = ALL_FEATURES;
     s->features = ALL_FEATURES;

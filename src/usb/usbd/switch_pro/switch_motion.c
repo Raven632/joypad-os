@@ -38,9 +38,9 @@ void switch_motion_set_sensitivity(switch_motion_t* m, uint8_t gyro, uint8_t acc
     m->accel_sensitivity = accel & 3;
 }
 
-// Turn the orientation by one gyro sample. The rotation is measured in the
-// controller's own axes, so it goes on the right side of the product.
-static void rotate(float q[4], const float dps[3], uint32_t dt_us)
+// The rotation is measured in the controller's own axes, so it goes on the right
+// side of the product.
+void switch_motion_rotate(float q[4], const float dps[3], uint32_t dt_us)
 {
     float a[3], angle2 = 0;
     for (int i = 0; i < 3; i++) {
@@ -84,7 +84,7 @@ void switch_motion_add(switch_motion_t* m, const int16_t accel[3], const int16_t
     uint32_t gap = now_us - m->last_us;
     m->last_us = now_us;
     m->clock_us = (m->clock_us + gap % CLOCK_PERIOD_US) % CLOCK_PERIOD_US;
-    if (gap <= MAX_GAP_US) rotate(m->rotation, now_gyro, gap);
+    if (gap <= MAX_GAP_US) switch_motion_rotate(m->rotation, now_gyro, gap);
 }
 
 void switch_motion_stop(switch_motion_t* m)

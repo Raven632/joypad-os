@@ -55,6 +55,9 @@ void switch_motion_add(switch_motion_t* m, const int16_t accel[3], const int16_t
 // The controller went away: no rotation from now on.
 void switch_motion_stop(switch_motion_t* m);
 
+// Turns an orientation (x, y, z, w) at this speed for this time, up to a few radians.
+void switch_motion_rotate(float q[4], const float dps[3], uint32_t dt_us);
+
 // Motion part of the next report. mode is the argument of subcommand 0x40.
 void switch_motion_fill(switch_motion_t* m, uint8_t mode, uint8_t out[SWITCH_MOTION_LEN]);
 

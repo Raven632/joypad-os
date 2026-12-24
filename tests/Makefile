@@ -5,7 +5,7 @@ CC ?= gcc
 CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
 SRC := ../src
 BUILD ?= build
-TESTS := test_switch_pro test_switch_hd_rumble test_switch_motion test_switch_wake test_switch_pad_camera test_switch_pad_scroll test_switch_back test_switch_pad_mouse test_joycon2 test_hub test_steam_controller_2
+TESTS := test_switch_pro test_switch_hd_rumble test_switch_motion test_switch_wake test_switch_pad_camera test_switch_pad_scroll test_switch_back test_switch_pad_mouse test_joycon2 test_joycon2_motion test_joycon2_rumble test_hub test_steam_controller_2
 PRO := $(SRC)/usb/usbd/switch_pro
 JOY := $(SRC)/usb/usbd/joycon2
 HUB := $(SRC)/usb/usbd/hub
@@ -24,7 +24,9 @@ $(BUILD)/test_switch_pad_camera: test_switch_pad_camera.c $(PRO)/switch_pad_came
 $(BUILD)/test_switch_pad_scroll: test_switch_pad_scroll.c $(PRO)/switch_pad_scroll.c
 $(BUILD)/test_switch_back: test_switch_back.c $(PRO)/switch_back.c
 $(BUILD)/test_switch_pad_mouse: test_switch_pad_mouse.c $(JOY)/switch_pad_mouse.c
-$(BUILD)/test_joycon2: test_joycon2.c $(JOY)/joycon2_proto.c
+$(BUILD)/test_joycon2: test_joycon2.c $(JOY)/joycon2_proto.c $(JOY)/joycon2_motion.c $(JOY)/joycon2_rumble.c $(PRO)/switch_motion.c
+$(BUILD)/test_joycon2_motion: test_joycon2_motion.c $(JOY)/joycon2_motion.c $(PRO)/switch_motion.c
+$(BUILD)/test_joycon2_rumble: test_joycon2_rumble.c $(JOY)/joycon2_rumble.c
 $(BUILD)/test_hub: test_hub.c $(HUB)/hub_usb.c $(HUB)/hub_wire.c
 $(BUILD)/test_steam_controller_2: test_steam_controller_2.c
 
