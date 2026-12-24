@@ -15,10 +15,11 @@
 #include "switch_pro/switch_pad_camera.h"
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_wake.h"
-#include "switch_pro/switch_combo.h"
+#include "switch_pro/switch_back.h"
 #include "core/buttons.h"
 #include "core/router/router.h"
 #include "core/services/leds/leds.h"
+#include "core/services/storage/flash.h"
 #include <string.h>
 
 static switch_pro_t pro;
@@ -36,7 +37,8 @@ static uint8_t rumble_count;
 static uint32_t last_rumble_ms;
 
 static switch_wake_t wake;
-static switch_combo_t combo;  // changes to the mouse
+static switch_back_t back;  // the back buttons, also change to the mouse
+#define BACK_BUZZ_STRENGTH 180
 
 // The light says what happens while the host sleeps. A console shows nothing, so
 // this is the only way to tell why it does not wake up.
@@ -59,7 +61,8 @@ static void switch_pro_mode_init(void)
     was_mounted = false;
     rumble_count = pro.rumble_count;
     switch_wake_init(&wake, router_controllers_on_count());
-    switch_combo_init(&combo);
+    flash_t* settings = flash_get_settings();
+    switch_back_init(&back, settings ? settings->back_buttons : NULL);
     light = LIGHT_MODE;
 }
 
@@ -70,6 +73,25 @@ static bool switch_pro_mode_is_ready(void)
     return true;
 }
 
+static void use_buttons(uint32_t buttons)
+{
+    switch (switch_back_update(&back, buttons, platform_time_ms())) {
+        case SWITCH_BACK_SWAP:
+            usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+            break;
+        case SWITCH_BACK_CHANGED: {
+            flash_t* settings = flash_get_settings();
+            if (!settings) break;
+            switch_back_store(&back, settings->back_buttons);
+            flash_save(settings);
+            break;
+        }
+        default:
+            break;
+    }
+    input.buttons = switch_back_apply(&back, buttons);
+}
+
 // Only remembers the state: switch_pro_mode_task() sends it.
 static bool switch_pro_mode_send_report(uint8_t player_index,
                                         const input_event_t* event,
@@ -77,8 +99,7 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
                                         uint32_t buttons)
 {
     (void)player_index;
-    if (switch_combo_update(&combo, event->buttons)) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
-    input.buttons = switch_combo_filter(&combo, buttons);
+    use_buttons(buttons);
     input.lx = profile_out->left_x;
     input.ly = profile_out->left_y;
     input.rx = profile_out->right_x;
@@ -120,8 +141,9 @@ static uint8_t switch_pro_mode_get_rumble(void)
 // "stop" would leave a controller vibrating.
 static bool switch_pro_mode_get_feedback(output_feedback_t* fb)
 {
-    fb->rumble_left = pro.rumble_strength[0];
-    fb->rumble_right = pro.rumble_strength[1];
+    uint8_t own = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
+    fb->rumble_left = TU_MAX(pro.rumble_strength[0], own);
+    fb->rumble_right = TU_MAX(pro.rumble_strength[1], own);
     fb->dirty = true;
     return true;
 }
@@ -184,6 +206,7 @@ static void wake_host(void)
 
 static void switch_pro_mode_task(void)
 {
+    use_buttons(back.before);  // time passes, too
     wake_host();
 
     bool mounted = tud_mounted();

@@ -272,7 +272,7 @@ set(USB_DEVICE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_wake.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_pad_camera.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_pad_scroll.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_combo.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_back.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/joycon2/joycon2_proto.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/joycon2/switch_pad_mouse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/ps3_mode.c

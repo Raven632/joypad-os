@@ -137,8 +137,12 @@ typedef struct {
     // directly but skipped by SELECT+Up/Down.
     uint8_t builtin_disabled_mask;
 
-    // Reserved for future global settings (7 bytes)
-    uint8_t reserved[7];
+    // Reserved for future global settings (4 bytes, all in use by the Amiga app)
+    uint8_t reserved[4];
+
+    // Switch Pro and Joy-Con 2 modes: what the back buttons repeat, packed by
+    // switch_back_store(). Carved from reserved[] (zero-init → nothing on old flashes).
+    uint8_t back_buttons[3];
 
     // Custom profiles (4 x 56 = 224 bytes)
     custom_profile_t profiles[CUSTOM_PROFILE_MAX_COUNT];
