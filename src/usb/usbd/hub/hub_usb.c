@@ -503,6 +503,7 @@ static void setup(uint8_t slot, const uint8_t* data)
     }
     if (!ok) {
         hub_sie_stall(slot);
+        hub_diary('X', slot, data, 8);
 #ifdef CONFIG_JOYCON2_PAIR_TRIAL
         hub_sie_stats.refused++;
         memcpy((void*)hub_sie_stats.refused_setup, data, 8);
