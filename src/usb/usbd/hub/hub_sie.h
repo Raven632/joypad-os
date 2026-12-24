@@ -69,11 +69,19 @@ typedef struct {
     uint8_t  unknown_kind;   // the last one
     uint8_t  phase, first_phase, last_phase;
     uint8_t  levels;         // of the address are read
+    // Only counted with CONFIG_JOYCON2_PAIR_TRIAL:
+    uint32_t setup_tokens[HUB_SLOTS], setups[HUB_SLOTS];  // announced, and really received
+    uint32_t nobody;         // tokens whose levels are nobody's
+    uint32_t nobody_found;   // the last one: kind and levels
+    uint32_t refused;        // control requests core 0 has answered with STALL
+    uint32_t refused_setup[2];
+    uint32_t longest_task;   // microseconds between two rounds of core 0
+    uint32_t phase_wanted;   // not 0 = use this one
 } hub_sie_stats_t;
 extern volatile hub_sie_stats_t hub_sie_stats;
 
 #ifdef CONFIG_JOYCON2_PAIR_TRACE
-#define HUB_TRACE 128
+#define HUB_TRACE 512
 typedef struct {
     uint32_t time, letter, a, b;
 } hub_sie_trace_t;

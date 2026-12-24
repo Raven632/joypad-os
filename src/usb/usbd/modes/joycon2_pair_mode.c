@@ -215,6 +215,10 @@ static void trial_task(void)
     uint32_t now_ms = platform_time_ms();
     if (!since_ms || hub_usb_configured(HUB_SLOT_RIGHT)) since_ms = now_ms;
     if (now_ms - since_ms > TRIAL_MS) reset_usb_boot(0, 0);
+    static uint32_t last_us;
+    uint32_t now_us = platform_time_us();
+    if (last_us && now_us - last_us > hub_sie_stats.longest_task) hub_sie_stats.longest_task = now_us - last_us;
+    last_us = now_us;
 }
 #endif
 
@@ -290,21 +294,39 @@ static const char* text_of(uint8_t slot, uint8_t index)
         return text;
     }
 #ifdef CONFIG_JOYCON2_PAIR_TRACE
+    static uint32_t page;
     if (index == 0xDF) hub_sie_trace_stop = false;
-    if (index >= 0xA0 && index < 0xA0 + HUB_TRACE / 4) {
-        // The oldest lines first, two in a string. 0xA0 stops the trace, 0xDF starts it again.
-        static uint32_t first;
-        if (index == 0xA0) {
-            hub_sie_trace_stop = true;
-            first = hub_sie_trace_at;
-        }
-        const volatile hub_sie_trace_t* a = &hub_sie_trace[(first + 2 * (index - 0xA0u) + HUB_TRACE / 2) % HUB_TRACE];
-        const volatile hub_sie_trace_t* b = &hub_sie_trace[(first + 2 * (index - 0xA0u) + HUB_TRACE / 2 + 1) % HUB_TRACE];
+    if (index >= 0xA0 && index < 0xA0 + HUB_TRACE / 32) {  // which page to read, 0xDF goes on
+        hub_sie_trace_stop = true;
+        page = index - 0xA0u;
+        return "page";
+    }
+    if (index >= 0xB0 && index < 0xC0) {  // two lines of it, the oldest first
+        uint32_t at = hub_sie_trace_at + page * 32 + 2 * (index - 0xB0u);
+        const volatile hub_sie_trace_t* a = &hub_sie_trace[at % HUB_TRACE];
+        const volatile hub_sie_trace_t* b = &hub_sie_trace[(at + 1) % HUB_TRACE];
         snprintf(text, sizeof(text), "%c%08lx%08lx%08lx%c%08lx%08lx%08lx", (char)a->letter, (unsigned long)a->time, (unsigned long)a->a,
                  (unsigned long)a->b, (char)b->letter, (unsigned long)b->time, (unsigned long)b->a, (unsigned long)b->b);
         return text;
     }
 #endif
+    if (index >= 0xC0 && index < 0xDF) {  // 0xC0 + the phase to use, 0xC0 = the one that was found
+        hub_sie_stats.phase_wanted = index == 0xC0 ? s->phase : index - 0xC0u;
+        snprintf(text, sizeof(text), "phase %lu", (unsigned long)s->phase_wanted);
+        return text;
+    }
+    if (index == 0xE3) {
+        snprintf(text, sizeof(text), "S%lu,%lu,%lu/%lu,%lu,%lu none%lu,%lx", (unsigned long)s->setup_tokens[0], (unsigned long)s->setup_tokens[1],
+                 (unsigned long)s->setup_tokens[2], (unsigned long)s->setups[0], (unsigned long)s->setups[1], (unsigned long)s->setups[2],
+                 (unsigned long)s->nobody, (unsigned long)s->nobody_found);
+        return text;
+    }
+    if (index == 0xE4) {
+        snprintf(text, sizeof(text), "refused%lu,%08lx%08lx task%lu", (unsigned long)s->refused, (unsigned long)s->refused_setup[0],
+                 (unsigned long)s->refused_setup[1], (unsigned long)s->longest_task);
+        hub_sie_stats.longest_task = 0;
+        return text;
+    }
     if (index == 0xE2) {
         snprintf(text, sizeof(text), "t%lu,%lu,%lu over%lu,%lu fr%lu ?%lu,%02x", (unsigned long)s->tokens[0],
                  (unsigned long)s->tokens[1], (unsigned long)s->tokens[2], (unsigned long)s->overtime,

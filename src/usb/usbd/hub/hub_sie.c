@@ -23,10 +23,11 @@ static volatile uint32_t ep0_in[HUB_SLOTS][HUB_PACKET / 4];
 static volatile uint32_t ep0_out[HUB_SLOTS][HUB_PACKET / 4];
 static uint8_t setup_seen[HUB_SLOTS];                         // core 0: the SETUP it is answering
 
+// Written as whole words, that is faster
 typedef struct {
-    uint8_t type, slot, channel, number;
+    uint32_t what;      // type, slot, channel, number of the SETUP: a byte each
     uint32_t len;
-    uint32_t setup[2];
+    uint32_t setup[2];  // only for HUB_EVENT_SETUP
 } entry_t;
 #define ENTRIES 64
 static volatile entry_t entries[ENTRIES];
@@ -96,6 +97,12 @@ HUB_INLINE void trace(uint32_t letter, uint32_t a, uint32_t b)
 #define trace(letter, a, b) ((void)0)
 #endif
 
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+#define count(what) (hub_sie_stats.what++)
+#else
+#define count(what) ((void)0)
+#endif
+
 static const hub_route_t* route;     // in use
 static uint32_t active;              // the device the controller answers for
 static uint32_t pipes_of;            // whose EP1 and EP2 it has
@@ -115,21 +122,22 @@ static uint32_t finished_count;
 #define NO_SETUP 0xFF
 static uint32_t setup_slot = NO_SETUP;
 
-HUB_INLINE void tell(uint32_t type, uint32_t slot, uint32_t channel, uint32_t len, uint32_t setup0, uint32_t setup1)
+HUB_INLINE void tell(uint32_t type, uint32_t slot, uint32_t channel, uint32_t len)
 {
     uint32_t at = entry_in, next = (at + 1) % ENTRIES;
     if (next == entry_out) {
         failed = true;
         return;
     }
+    uint32_t number = slot < HUB_SLOTS ? setup_number[slot] : 0;
     volatile entry_t* e = &entries[at];
-    e->type = (uint8_t)type;
-    e->slot = (uint8_t)slot;
-    e->channel = (uint8_t)channel;
-    e->number = slot < HUB_SLOTS ? setup_number[slot] : 0;
+    e->what = type | slot << 8 | channel << 16 | number << 24;
     e->len = len;
-    e->setup[0] = setup0;
-    e->setup[1] = setup1;
+    if (type == HUB_EVENT_SETUP) {
+        volatile uint32_t* memory = hw_memory();
+        e->setup[0] = memory[AT_SETUP];
+        e->setup[1] = memory[AT_SETUP + 1];
+    }
     hw_barrier();
     entry_in = next;
 }
@@ -138,7 +146,7 @@ HUB_INLINE void tell(uint32_t type, uint32_t slot, uint32_t channel, uint32_t le
 HUB_INLINE void tell_once(uint32_t type)
 {
     uint32_t last = (entry_in + ENTRIES - 1) % ENTRIES;
-    if (entry_in == entry_out || entries[last].type != type) tell(type, NONE, 0, 0, 0, 0);
+    if (entry_in == entry_out || (entries[last].what & 0xFF) != type) tell(type, NONE, 0, 0);
 }
 
 HUB_INLINE uint32_t next_buffer(uint32_t slot, uint32_t channel)
@@ -167,6 +175,7 @@ HUB_INLINE void note_setup(uint32_t slot)
     hw_clear_status(USB_SIE_STATUS_SETUP_REC_BITS);
     setup_number[slot]++;
     setup_slot = slot;
+    count(setups[slot]);
     trace('S', slot, memory[AT_SETUP + 1]);
 }
 
@@ -232,11 +241,11 @@ static void HUB_RAM(finish)(void)
         if (f->n == HUB_EP0_OUT) {
             for (uint32_t w = 0; w < (f->len + 3) / 4; w++) ep0_out[f->slot][w] = memory[AT_EP0 + w];
         }
-        tell(HUB_EVENT_DONE, f->slot, f->n, f->len, 0, 0);
+        tell(HUB_EVENT_DONE, f->slot, f->n, f->len);
     }
     finished_count = 0;
     if (setup_slot != NO_SETUP) {
-        tell(HUB_EVENT_SETUP, setup_slot, 0, 8, memory[AT_SETUP], memory[AT_SETUP + 1]);
+        tell(HUB_EVENT_SETUP, setup_slot, 0, 8);
         setup_slot = NO_SETUP;
     }
 }
@@ -379,9 +388,14 @@ static void HUB_RAM(bus_reset)(void)
 
 // Everything else. It takes longer than a sync pattern, so it needs a moment when nothing new
 // can begin: while the token on the wire is being answered, or the rest of a frame's number.
-// That one is short: after so many clock cycles no other buffer is handed over.
+// That one is short: so many clock cycles after the kind of the frame packet all has to be
+// done, or the first token of the frame is missed. The host repeats a lost transaction at
+// the begin of the next frame, where the same can happen again: three times, and it gives up.
+// So a buffer is only handed over when there is time for it. The others wait for a token.
 #define EVERYTHING 0xFFFFFFFF
-#define FRAME_WORK 250
+#define FRAME_WORK 360
+#define GIVE_WORK  60
+#define COPY_WORK  12  // for each word of EP0
 static void HUB_RAM(serve)(uint32_t most)
 {
     uint32_t began = hw_cycles();
@@ -409,7 +423,9 @@ static void HUB_RAM(serve)(uint32_t most)
         if (given[n] || slot >= HUB_SLOTS) continue;
         uint32_t word = next_buffer(slot, n);
         if (!word) continue;
-        if (hw_cycles() - began > most) {
+        uint32_t work = GIVE_WORK;
+        if (n == HUB_EP0_IN) work += ((word & USB_BUF_CTRL_LEN_MASK) + 3) / 4 * COPY_WORK;
+        if (most != EVERYTHING && hw_cycles() - began + work > most) {
             hub_sie_work = 1;  // the rest next time
             return;
         }
@@ -421,6 +437,10 @@ static void HUB_RAM(serve)(uint32_t most)
     }
     if (!given_change) {
         uint32_t word = wanted[HUB_SLOT_HUB][HUB_EP1_IN];
+        if (word && most != EVERYTHING && hw_cycles() - began + GIVE_WORK > most) {
+            hub_sie_work = 1;
+            return;
+        }
         if (word) give(HUB_BUFFER, word);
         given_change = word;
     }
@@ -434,7 +454,14 @@ HUB_INLINE void token(uint32_t found, uint32_t read_at)
     const hub_route_t* r = route;
     uint32_t levels = r->levels;
     uint32_t slot = r->slot[found >> levels != HUB_WIRE_OUT][found & ((1u << levels) - 1)];
-    if (slot >= HUB_SLOTS) return;
+    if (slot >= HUB_SLOTS) {
+        count(nobody);
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+        hub_sie_stats.nobody_found = found;
+#endif
+        return;
+    }
+    if (found >> levels == HUB_WIRE_SETUP) count(setup_tokens[slot]);
     uint32_t ep0_slot = active, pipe_slot = pipes_of;
     if (slot == ep0_slot) {
         uint32_t pending = hw_pending() & (USB_INTS_BUFF_STATUS_BITS | USB_INTS_SETUP_REQ_BITS);
@@ -663,17 +690,23 @@ void HUB_RAM(hub_sie_core1)(void)
     uint32_t phase = PHASE_FIRST;
     bool between = false;  // two packets
     bool quiet = true;     // no frames: not connected, reset or asleep
+    bool busy = false;     // there was a token in this frame
     running = true;
     for (;;) {
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+        if (hub_sie_stats.phase_wanted && ready) phase = hub_sie_stats.phase_wanted;
+#endif
         if (!between) wait_for_end();
         between = false;
         uint64_t result = read_packet(phase, SIO_BASE, quiet ? &hub_sie_work : &nothing, &usb_hw->ints, route->levels);
         uint32_t found = (uint32_t)result, read_at = (uint32_t)(result >> 32);
+        if (ready && !(found & FOUND_TOKEN) && found != (FOUND_OTHER | HUB_WIRE_SOF)) trace('P', found, hw_cycles() - read_at);
         if (found & FOUND_TOKEN) {
             uint32_t rest = (HUB_WIRE_ADDRESS_LEVELS - route->levels) * HUB_CYCLES_PER_LEVEL;
             token(found & 0x7FFF, read_at);
             serve(EVERYTHING);
             quiet = false;
+            busy = true;
             uint32_t passed = hw_cycles() - read_at;
             passed = passed > rest ? passed - rest : 0;  // since the end of the address
             if (passed > hub_sie_stats.longest_token) hub_sie_stats.longest_token = passed;
@@ -690,11 +723,21 @@ void HUB_RAM(hub_sie_core1)(void)
             if (!between && !quiet) hub_sie_stats.blind++;
         } else if (found == (FOUND_OTHER | HUB_WIRE_SOF)) {
             quiet = false;
-            if (hub_sie_work || hw_pending()) serve(FRAME_WORK);
+            trace('F', busy, hub_sie_work);
             uint32_t passed = hw_cycles() - read_at;
+            // Often the first token follows at once. As long as tokens come, the work is done with them.
+            if (!busy && (hub_sie_work || hw_pending())) serve(passed < FRAME_WORK ? FRAME_WORK - passed : 0);
+            busy = false;
+            passed = hw_cycles() - read_at;
             if (passed > hub_sie_stats.longest_frame) hub_sie_stats.longest_frame = passed;
             between = passed > FRAME_REST && passed < FRAME_REST + 2 * HUB_CYCLES_PER_LEVEL + STILL_IN_TIME;
             if (passed > FRAME_REST && !between) hub_sie_stats.blind++;
+        } else if (found == (FOUND_OTHER | HUB_WIRE_ACK) || found == (FOUND_OTHER | HUB_WIRE_NAK) ||
+                   found == (FOUND_OTHER | HUB_WIRE_STALL)) {
+            // Nothing comes after its kind but the end, two and a half levels from here. That is
+            // easily over before wait_for_end() looks. It would wait on, and the next token be missed.
+            // read_packet() can wait for it as well.
+            between = ready;
         } else if (!hub_wire_known(found & 0xFF)) {
             hub_sie_stats.unknown++;
             hub_sie_stats.unknown_kind = (uint8_t)found;
@@ -833,15 +876,16 @@ bool hub_sie_event(hub_event_t* event)
     if (entry_out == entry_in) return false;
     hw_barrier();
     const volatile entry_t* e = &entries[entry_out];
-    event->type = (hub_event_type_t)e->type;
-    event->slot = e->slot;
-    event->channel = e->channel;
+    uint32_t what = e->what;
+    event->type = (hub_event_type_t)(what & 0xFF);
+    event->slot = (uint8_t)(what >> 8);
+    event->channel = (uint8_t)(what >> 16);
     event->len = (uint16_t)e->len;
     event->data = (const uint8_t*)data;
     if (event->type == HUB_EVENT_SETUP) {
         data[0] = e->setup[0];
         data[1] = e->setup[1];
-        setup_seen[event->slot] = e->number;
+        setup_seen[event->slot] = (uint8_t)(what >> 24);
     } else if (event->type == HUB_EVENT_DONE && (event->channel & 1)) {
         const volatile uint32_t* from = event->channel == HUB_EP0_OUT ? ep0_out[event->slot]
                                                                       : hw_memory() + data_at(event->slot, event->channel);

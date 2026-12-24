@@ -452,6 +452,9 @@ static bool hid_request(uint8_t slot)
 static void setup(uint8_t slot, const uint8_t* data)
 {
     control_t* c = &devices[slot].control;
+#ifdef CONFIG_JOYCON2_PAIR_TRACE
+    if (slot != HUB_SLOT_HUB && (c->stage == STAGE_IN || c->stage == STAGE_OUT)) hub_sie_trace_stop = true;  // the host has given up
+#endif
     memset(c, 0, sizeof(*c));
     c->type = data[0];
     c->request = data[1];
@@ -491,7 +494,13 @@ static void setup(uint8_t slot, const uint8_t* data)
             accept(slot);
         }
     }
-    if (!ok) hub_sie_stall(slot);
+    if (!ok) {
+        hub_sie_stall(slot);
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+        hub_sie_stats.refused++;
+        memcpy((void*)hub_sie_stats.refused_setup, data, 8);
+#endif
+    }
 }
 
 static void control_done(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len)
