@@ -67,6 +67,39 @@ static void test_tunes(void)
     }
 }
 
+// Steam + Y while the controller still plays its welcome: no motor gets two notes without a rest
+static void test_interrupted(void)
+{
+    for (int first = 1; first < SC2_TUNES; first++) {
+        for (int then = 1; then < SC2_TUNES; then++) {
+            for (uint32_t cut = 0; cut < 1800; cut += 7) {
+                sc2_tune_t t = { 0 };
+                uint32_t ends[5] = { 0 }, start = 0xFFFFFC00u;
+                bool used[5] = { false };
+                int notes = 0;
+                sc2_tune_start(&t, (sc2_tune_id_t)first, 0, start);
+                for (uint32_t ms = 0; ms < cut + 2500; ms++) {
+                    uint8_t p[SC2_TONE_PAYLOAD_LEN];
+                    if (ms == cut) {
+                        uint32_t rest = sc2_tune_rest(&t, start + ms);
+                        CHECK(rest == (cut < sc2_tune_length((sc2_tune_id_t)first) ? 650 : 50));
+                        sc2_tune_start(&t, (sc2_tune_id_t)then, 0, start + ms + rest);
+                        notes = 0;
+                    }
+                    while (sc2_tune_due(&t, start + ms, p)) {
+                        sc2_tune_sent(&t);
+                        notes++;
+                        if (used[p[0]]) CHECK(ms >= ends[p[0]] + 20);
+                        used[p[0]] = true;
+                        ends[p[0]] = ms + (p[4] | (uint32_t)p[5] << 8);
+                    }
+                }
+                CHECK(notes >= 2);  // the second one was played
+            }
+        }
+    }
+}
+
 // Nothing can be sent for long: no late notes, and vibration is not held up
 static void test_blocked(void)
 {
@@ -154,6 +187,7 @@ int main(void)
     test_payload();
     test_tunes();
     test_blocked();
+    test_interrupted();
     test_choice();
     test_asked();
     printf("sc2 tune: %d checks, %d failed\n", checks, failures);

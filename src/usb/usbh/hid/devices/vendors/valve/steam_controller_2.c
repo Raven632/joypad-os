@@ -26,7 +26,6 @@
 #include "sc2_tune.h"
 #include "core/services/storage/flash.h"
 #define TUNE_BEGIN_MS 300  // a controller that has just come still gets its settings
-#define TUNE_REST_MS  650  // the last note of an interrupted tune ends by itself
 #endif
 #include "core/buttons.h"
 #include "core/input_event.h"
@@ -236,7 +235,7 @@ static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
     if (has_input[dev_addr][instance]) {
         sc2_tune_id_t id;
         int8_t gain;
-        if (sc2_tune_probe_tune(&id, &gain)) sc2_tune_start(t, id, gain, now + (sc2_tune_playing(t, now) ? TUNE_REST_MS : 0));
+        if (sc2_tune_probe_tune(&id, &gain)) sc2_tune_start(t, id, gain, now + sc2_tune_rest(t, now));
         if (sc2_tune_probe_due(payload) &&
             sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_probe_sent();
     }
@@ -260,7 +259,10 @@ static void sc2_task(uint8_t dev_addr, uint8_t instance,
     sc2_off_t* off = &off_wish[dev_addr][instance];
 #ifdef CONFIG_SC2_TUNES
     sc2_tune_id_t goodbye = sc2_tune_goodbye();
-    if (sc2_off_decides(off, now, sc2_tune_length(goodbye))) sc2_tune_start(&tune[dev_addr][instance], goodbye, sc2_tune_gain(), now);
+    uint32_t rest = goodbye ? sc2_tune_rest(&tune[dev_addr][instance], now) : 0;
+    if (sc2_off_decides(off, now, rest + sc2_tune_length(goodbye))) {
+        sc2_tune_start(&tune[dev_addr][instance], goodbye, sc2_tune_gain(), now + rest);
+    }
 #else
     sc2_off_decides(off, now, 0);
 #endif

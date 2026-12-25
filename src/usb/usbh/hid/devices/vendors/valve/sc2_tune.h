@@ -57,6 +57,8 @@ int8_t sc2_tune_gain(void);  // dB
 
 void sc2_tune_start(sc2_tune_t* t, sc2_tune_id_t id, int8_t gain, uint32_t start_ms);
 uint32_t sc2_tune_length(sc2_tune_id_t id);  // ms, 0 without a tune
+// How long another tune has to wait, also after the end. A note that has begun ends by itself
+uint32_t sc2_tune_rest(const sc2_tune_t* t, uint32_t now_ms);
 
 // Whether the motors belong to the tune. Vibration waits for so long.
 bool sc2_tune_playing(const sc2_tune_t* t, uint32_t now_ms);

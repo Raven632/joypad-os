@@ -9,6 +9,8 @@
 
 #define L 3
 #define R 4
+#define LONGEST_MS 600  // of all notes
+#define REST_MS 50
 #define LATE_MS 150  // a note that could not be sent for so long is left out with the rest
 
 typedef struct {
@@ -134,6 +136,11 @@ bool sc2_tune_playing(const sc2_tune_t* t, uint32_t now_ms)
 {
     int32_t at = (int32_t)(now_ms - t->start_ms);  // negative before the first note
     return t->id != SC2_TUNE_NONE && at >= 0 && at < (int32_t)sc2_tune_length((sc2_tune_id_t)t->id);
+}
+
+uint32_t sc2_tune_rest(const sc2_tune_t* t, uint32_t now_ms)
+{
+    return sc2_tune_playing(t, now_ms) ? LONGEST_MS + REST_MS : REST_MS;
 }
 
 bool sc2_tune_due(sc2_tune_t* t, uint32_t now_ms, uint8_t payload[SC2_TONE_PAYLOAD_LEN])
