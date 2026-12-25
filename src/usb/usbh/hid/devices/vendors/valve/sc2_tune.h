@@ -31,6 +31,7 @@ typedef enum {
     SC2_TUNE_HEART,        // to be felt more than heard
     SC2_TUNE_FATE,         // Beethoven, Fifth Symphony
     SC2_TUNE_GOOD_NIGHT,
+    SC2_TUNE_BATTERY,      // the signal of a low battery, see sc2_battery.h
     SC2_TUNES,
 } sc2_tune_id_t;
 
@@ -51,6 +52,7 @@ void sc2_tunes_load(const uint8_t saved[SC2_TUNES_SAVED]);
 void sc2_tunes_mode(sc2_occasion_t mode, bool silent);
 sc2_tune_id_t sc2_tune_welcome(void);
 sc2_tune_id_t sc2_tune_goodbye(void);
+bool sc2_tune_silent(void);
 int8_t sc2_tune_gain(void);  // dB
 
 // ---- Playing
@@ -60,7 +62,7 @@ uint32_t sc2_tune_length(sc2_tune_id_t id);  // ms, 0 without a tune
 // How long another tune has to wait, also after the end. A note that has begun ends by itself
 uint32_t sc2_tune_rest(const sc2_tune_t* t, uint32_t now_ms);
 
-// Whether the motors belong to the tune. Vibration waits for so long.
+// Whether the motors belong to the tune: vibration waits for so long, and a moment before
 bool sc2_tune_playing(const sc2_tune_t* t, uint32_t now_ms);
 
 // Whether a note has to be sent now. When it is out, call sc2_tune_sent().
@@ -77,6 +79,7 @@ bool sc2_tune_probe_due(uint8_t payload[SC2_TONE_PAYLOAD_LEN]);  // a single ton
 void sc2_tune_probe_sent(void);
 bool sc2_tune_probe_tune(sc2_tune_id_t* id, int8_t* gain);       // a tune, once
 bool sc2_tunes_chosen(uint8_t saved[SC2_TUNES_SAVED]);           // to be saved, once
+bool sc2_tune_probe_battery(uint8_t* level);                     // as if the battery had this level, once
 const char* sc2_tunes_text(void);                                // the choice at this moment
 #endif
 

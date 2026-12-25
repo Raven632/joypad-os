@@ -10,7 +10,7 @@
 #define L 3
 #define R 4
 #define LONGEST_MS 600  // of all notes
-#define REST_MS 50
+#define REST_MS 60      // vibration stops by itself after 50 ms
 #define LATE_MS 150  // a note that could not be sent for so long is left out with the rest
 
 typedef struct {
@@ -49,6 +49,7 @@ static const note_t fate[] = { BOTH(0, G4, 110), BOTH(150, G4, 110), BOTH(300, G
 static const note_t good_night[] = {
     { 0, R, G5, 140 }, { 170, L, E5, 140 }, { 340, R, C5, 140 }, BOTH(510, G4, 400),
 };
+static const note_t battery[] = { BOTH(0, E5, 100), BOTH(130, A4, 160), BOTH(400, E5, 100), BOTH(530, A4, 160) };
 
 #define TUNE(notes) { notes, sizeof(notes) / sizeof(notes[0]) }
 static const struct {
@@ -60,6 +61,7 @@ static const struct {
     [SC2_TUNE_KING] = TUNE(king),               [SC2_TUNE_CAVALRY] = TUNE(cavalry),
     [SC2_TUNE_ROBOT] = TUNE(robot),             [SC2_TUNE_HEART] = TUNE(heart),
     [SC2_TUNE_FATE] = TUNE(fate),               [SC2_TUNE_GOOD_NIGHT] = TUNE(good_night),
+    [SC2_TUNE_BATTERY] = TUNE(battery),
 };
 
 // ============================================================================
@@ -95,6 +97,7 @@ static sc2_tune_id_t tune_for(sc2_occasion_t occasion)
 
 sc2_tune_id_t sc2_tune_welcome(void) { return tune_for(mode); }
 sc2_tune_id_t sc2_tune_goodbye(void) { return tune_for(SC2_WITH_GOODBYE); }
+bool sc2_tune_silent(void) { return silent; }
 
 int8_t sc2_tune_gain(void)
 {
@@ -135,7 +138,7 @@ void sc2_tune_start(sc2_tune_t* t, sc2_tune_id_t id, int8_t gain, uint32_t start
 bool sc2_tune_playing(const sc2_tune_t* t, uint32_t now_ms)
 {
     int32_t at = (int32_t)(now_ms - t->start_ms);  // negative before the first note
-    return t->id != SC2_TUNE_NONE && at >= 0 && at < (int32_t)sc2_tune_length((sc2_tune_id_t)t->id);
+    return t->id != SC2_TUNE_NONE && at >= -REST_MS && at < (int32_t)sc2_tune_length((sc2_tune_id_t)t->id);
 }
 
 uint32_t sc2_tune_rest(const sc2_tune_t* t, uint32_t now_ms)
@@ -172,7 +175,8 @@ void sc2_tune_sent(sc2_tune_t* t)
 // ============================================================================
 // Hosts may ask for the same string twice, so a request sets a value and does not count:
 // 0xD8 + n chooses a field, 0xF0 + n fills it. Then 0xEB plays a tone, 0xEC a tune, 0xED
-// takes the choice. 0xEF tells it. (0xEE belongs to Windows.)
+// takes the choice, and 0xDE pretends a level of the battery. 0xEF tells the choice, 0xE8 the
+// battery. (0xEE belongs to Windows.)
 enum { MOTOR, QUIETER_2DB, HZ_256, HZ_16, HZ_1, LENGTH_100MS, FIELDS };
 enum { TUNE_ID, TUNE_LOUD };
 #define AGAIN_MS 100
@@ -183,7 +187,7 @@ void sc2_tune_probe(uint8_t index, uint32_t now_ms)
 {
     if (index >= 0xD8 && index < 0xD8 + FIELDS) field = index - 0xD8;
     if (index >= 0xF0) fields[field] = index - 0xF0;
-    if (index >= 0xEB && index <= 0xED && now_ms - wanted_ms >= AGAIN_MS) {
+    if (((index >= 0xEB && index <= 0xED) || index == 0xDE) && now_ms - wanted_ms >= AGAIN_MS) {
         wanted = index;
         wanted_ms = now_ms;
     }
@@ -220,6 +224,14 @@ bool sc2_tunes_chosen(uint8_t saved[SC2_TUNES_SAVED])
     memcpy(choice, fields, sizeof(choice));
     memset(saved, 0, SC2_TUNES_SAVED);
     for (int i = 0; i <= SC2_OCCASIONS; i++) saved[i / 2] |= (uint8_t)(choice[i] << (i % 2 * 4));
+    return true;
+}
+
+bool sc2_tune_probe_battery(uint8_t* level)
+{
+    if (wanted != 0xDE) return false;
+    wanted = 0;
+    *level = (uint8_t)(fields[0] << 4 | fields[1]);
     return true;
 }
 

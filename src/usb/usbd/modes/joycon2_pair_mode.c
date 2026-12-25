@@ -24,6 +24,7 @@
 #include "core/services/storage/flash.h"
 #ifdef CONFIG_SC2_TUNES
 #include "usb/usbh/hid/devices/vendors/valve/sc2_tune.h"
+#include "usb/usbh/hid/devices/vendors/valve/sc2_battery.h"
 #endif
 #include <string.h>
 #if defined(CONFIG_JOYCON2_PAIR_TRIAL) || defined(CONFIG_JOYCON2_PAIR_DIARY)
@@ -447,6 +448,7 @@ static const char* text_of(uint8_t slot, uint8_t index)
 #ifdef CONFIG_SC2_TUNES
     sc2_tune_probe(index, platform_time_ms());
     if (index == 0xEF) return sc2_tunes_text();
+    if (index == 0xE8) return sc2_battery_text();
 #endif
     if (index == 0xE9) while (true) {}  // hangs: does the board come back?
     if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?

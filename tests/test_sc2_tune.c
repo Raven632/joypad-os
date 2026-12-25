@@ -82,7 +82,7 @@ static void test_interrupted(void)
                     uint8_t p[SC2_TONE_PAYLOAD_LEN];
                     if (ms == cut) {
                         uint32_t rest = sc2_tune_rest(&t, start + ms);
-                        CHECK(rest == (cut < sc2_tune_length((sc2_tune_id_t)first) ? 650 : 50));
+                        CHECK(rest == (cut < sc2_tune_length((sc2_tune_id_t)first) ? 660 : 60));
                         sc2_tune_start(&t, (sc2_tune_id_t)then, 0, start + ms + rest);
                         notes = 0;
                     }
@@ -107,7 +107,8 @@ static void test_blocked(void)
         sc2_tune_t t = { 0 };
         uint8_t p[SC2_TONE_PAYLOAD_LEN];
         sc2_tune_start(&t, (sc2_tune_id_t)id, 0, 1300);
-        CHECK(!sc2_tune_due(&t, 1299, p) && !sc2_tune_playing(&t, 1299));
+        CHECK(!sc2_tune_due(&t, 1299, p) && !sc2_tune_playing(&t, 1239));
+        CHECK(sc2_tune_playing(&t, 1240));  // vibration has to end before the first note
         CHECK(sc2_tune_due(&t, 1320, p) && sc2_tune_due(&t, 1330, p));
         CHECK(!sc2_tune_due(&t, 1600, p) && !sc2_tune_playing(&t, 1600) && !sc2_tune_due(&t, 1601, p));
     }
@@ -180,6 +181,12 @@ static void test_asked(void)
     sc2_tune_probe(0xEC, 6000);
     CHECK(!sc2_tune_probe_due(p) && sc2_tune_probe_tune(&id, &gain) && id == SC2_TUNE_FATE && gain == -12);
     CHECK(!sc2_tune_probe_tune(&id, &gain));
+    uint8_t level = 0;
+    set(0, 20 >> 4);
+    set(1, 20 & 15);
+    sc2_tune_probe(0xDE, 7000);
+    sc2_tune_probe(0xDE, 7003);
+    CHECK(sc2_tune_probe_battery(&level) && level == 20 && !sc2_tune_probe_battery(&level));
 }
 
 int main(void)

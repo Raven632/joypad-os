@@ -25,6 +25,7 @@
 #include "hub/hub_sie.h"
 #ifdef CONFIG_SC2_TUNES
 #include "usb/usbh/hid/devices/vendors/valve/sc2_tune.h"
+#include "usb/usbh/hid/devices/vendors/valve/sc2_battery.h"
 #endif
 #define HANG_MS 5000  // then the board restarts
 #ifdef CONFIG_JOYCON2_PAIR_SWAP
@@ -2103,10 +2104,10 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
 #ifdef CONFIG_SC2_TUNES
     sc2_tune_probe(index, platform_time_ms());
-    if (index == 0xEF) {
-        static uint16_t text[24];
+    if (index == 0xEF || index == 0xE8) {
+        static uint16_t text[40];
         uint16_t count = 0;
-        for (const char* c = sc2_tunes_text(); *c && count < 23; c++) text[++count] = (uint8_t)*c;
+        for (const char* c = index == 0xEF ? sc2_tunes_text() : sc2_battery_text(); *c && count < 39; c++) text[++count] = (uint8_t)*c;
         text[0] = (uint16_t)(TUSB_DESC_STRING << 8 | (2 * count + 2));
         return text;
     }

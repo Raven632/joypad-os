@@ -24,8 +24,10 @@
 #include "steam_controller_2.h"
 #ifdef CONFIG_SC2_TUNES
 #include "sc2_tune.h"
+#include "sc2_battery.h"
 #include "core/services/storage/flash.h"
 #define TUNE_BEGIN_MS 300  // a controller that has just come still gets its settings
+#define BATTERY_BEGIN_MS 700  // not to be taken for the end of another tune
 #endif
 #include "core/buttons.h"
 #include "core/input_event.h"
@@ -93,6 +95,7 @@ static bool     lizard_used[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];   // the same,
 static sc2_off_t off_wish[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // Steam + Y
 #ifdef CONFIG_SC2_TUNES
 static sc2_tune_t tune[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
+static sc2_battery_t battery[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 #endif
 #if SC2_DEBUG
 static uint8_t  logged_report_id[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
@@ -160,6 +163,7 @@ static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
     memset(&off_wish[dev_addr][instance], 0, sizeof(sc2_off_t));
 #ifdef CONFIG_SC2_TUNES
     memset(&tune[dev_addr][instance], 0, sizeof(sc2_tune_t));
+    memset(&battery[dev_addr][instance], 0, sizeof(sc2_battery_t));
 #endif
     sc2_forget_lizard(dev_addr);
     if (!has_input[dev_addr][instance]) return;  // the puck may repeat its status
@@ -227,6 +231,17 @@ static bool sc2_send_rumble(uint8_t dev_addr, uint8_t instance, uint8_t left, ui
 }
 
 #ifdef CONFIG_SC2_TUNES
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+static struct { sc2_battery_t last; uint32_t reports, ms; } battery_seen;
+
+const char* sc2_battery_text(void) {
+    static char text[40];
+    snprintf(text, sizeof(text), "battery %u %u %u %lu %lu", battery_seen.last.state, battery_seen.last.level, battery_seen.last.mv,
+             (unsigned long)battery_seen.reports, (unsigned long)(platform_time_ms() - battery_seen.ms));
+    return text;
+}
+#endif
+
 // Sends the notes that are due. Returns whether the motors belong to the tune.
 static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
     sc2_tune_t* t = &tune[dev_addr][instance];
@@ -239,9 +254,18 @@ static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
         if (sc2_tune_probe_due(payload) &&
             sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_probe_sent();
     }
+    uint8_t level;
+    if (has_input[dev_addr][instance] && sc2_tune_probe_battery(&level)) {
+        battery[dev_addr][instance] = (sc2_battery_t){ .state = SC2_DISCHARGING, .level = level };
+    }
     flash_t* settings = flash_get_settings();
     if (settings && sc2_tunes_chosen(settings->tunes)) flash_save(settings);
 #endif
+    sc2_battery_t* b = &battery[dev_addr][instance];
+    if (has_input[dev_addr][instance] && t->id == SC2_TUNE_NONE && !sc2_tune_silent() && sc2_battery_due(b)) {
+        sc2_battery_told(b);
+        sc2_tune_start(t, SC2_TUNE_BATTERY, sc2_tune_gain(), now + BATTERY_BEGIN_MS);
+    }
     if (sc2_tune_due(t, now, payload) &&
         sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_sent(t);
     return sc2_tune_playing(t, now);
@@ -319,6 +343,14 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         uint8_t state = report[1];
         batt_level[dev_addr][instance] = report[2];
         batt_charging[dev_addr][instance] = (state == 2 || state == 4);  // charging / done
+#ifdef CONFIG_SC2_TUNES
+        sc2_battery_report(&battery[dev_addr][instance], report, len);
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+        battery_seen.last = battery[dev_addr][instance];
+        battery_seen.reports++;
+        battery_seen.ms = platform_time_ms();
+#endif
+#endif
         return;
     }
 
