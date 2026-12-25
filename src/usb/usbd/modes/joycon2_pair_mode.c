@@ -109,9 +109,11 @@ static void save_back_buttons(void)
     flash_save(settings);
 }
 
-// There is no other mode to change to, so the short combination switches things off and on
+// The short combination switches things off and on, or changes to the Pro Controller. That
+// does nothing in a firmware without one.
 static void toggle(void)
 {
+    if (switch_back_is_mode(&back)) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
     uint8_t before = back.off;
     if (!switch_back_toggle(&back, platform_time_ms())) return;
     save_back_buttons();
@@ -397,6 +399,7 @@ static const char* text_of(uint8_t slot, uint8_t index)
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     if (index == 0xE1) reset_usb_boot(0, 0);
     if (index == 0xE6) leave_once = true;
+    if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
     const char* line = hub_diary_text(index);
     if (line) return line;
 #endif

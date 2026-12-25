@@ -148,6 +148,7 @@ bool usbd_set_mode(usb_output_mode_t mode);
 
 // Change between Switch Pro and Joy-Con 2 without a restart: the host sees one device
 // leave and another one arrive, the controllers stay connected, nothing is saved.
+// With CONFIG_JOYCON2_PAIR_SWAP it is a restart, and the board starts in that mode from then on.
 void usbd_swap_mode(usb_output_mode_t mode);
 
 // Get mode name string

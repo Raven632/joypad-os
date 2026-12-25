@@ -73,21 +73,37 @@ static bool switch_pro_mode_is_ready(void)
     return true;
 }
 
+static void save_back_buttons(void)
+{
+    flash_t* settings = flash_get_settings();
+    if (!settings) return;
+    switch_back_store(&back, settings->back_buttons);
+    flash_save(settings);
+}
+
+// Together with the pair the combinations are the same as there: L4 changes the mode, the
+// others switch something off. Without it all of them change to the mouse.
+#ifdef CONFIG_JOYCON2_PAIR_SWAP
+#define IS_OFF(what) ((back.off & (what)) != 0)
+static void short_combination(void)
+{
+    if (switch_back_is_mode(&back)) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+    else if (switch_back_toggle(&back, platform_time_ms())) save_back_buttons();
+}
+#else
+#define IS_OFF(what) false
+static void short_combination(void)
+{
+    usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+}
+#endif
+
 static void use_buttons(uint32_t buttons)
 {
     switch (switch_back_update(&back, buttons, platform_time_ms())) {
-        case SWITCH_BACK_SWAP:
-            usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
-            break;
-        case SWITCH_BACK_CHANGED: {
-            flash_t* settings = flash_get_settings();
-            if (!settings) break;
-            switch_back_store(&back, settings->back_buttons);
-            flash_save(settings);
-            break;
-        }
-        default:
-            break;
+        case SWITCH_BACK_SWAP:    short_combination(); break;
+        case SWITCH_BACK_CHANGED: save_back_buttons(); break;
+        default: break;
     }
     input.buttons = switch_back_apply(&back, buttons);
 }
@@ -106,13 +122,13 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     input.ry = profile_out->right_y;
     input.battery = event->battery_level;
     input.charging = event->battery_charging;
-    switch_pad_camera_touch(&pad, event->has_touch && event->touch[1].active,
+    switch_pad_camera_touch(&pad, event->has_touch && event->touch[1].active && !IS_OFF(SWITCH_OFF_MOUSE),
                             event->touch[1].x, event->touch[1].y);
     switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
                             event->has_touch && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
 
-    if (event->has_motion) {
+    if (event->has_motion && !IS_OFF(SWITCH_OFF_GYRO)) {
         int16_t accel[3], gyro[3];
         memcpy(accel, event->accel, sizeof(accel));
         memcpy(gyro, event->gyro, sizeof(gyro));
@@ -134,6 +150,7 @@ static void switch_pro_mode_handle_output(uint8_t report_id, const uint8_t* data
 
 static uint8_t switch_pro_mode_get_rumble(void)
 {
+    if (IS_OFF(SWITCH_OFF_RUMBLE)) return 0;
     return pro.rumble_strength[0] > pro.rumble_strength[1] ? pro.rumble_strength[0] : pro.rumble_strength[1];
 }
 
@@ -142,8 +159,9 @@ static uint8_t switch_pro_mode_get_rumble(void)
 static bool switch_pro_mode_get_feedback(output_feedback_t* fb)
 {
     uint8_t own = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
-    fb->rumble_left = TU_MAX(pro.rumble_strength[0], own);
-    fb->rumble_right = TU_MAX(pro.rumble_strength[1], own);
+    bool off = IS_OFF(SWITCH_OFF_RUMBLE);
+    fb->rumble_left = off ? own : TU_MAX(pro.rumble_strength[0], own);
+    fb->rumble_right = off ? own : TU_MAX(pro.rumble_strength[1], own);
     fb->dirty = true;
     return true;
 }

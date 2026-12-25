@@ -217,6 +217,7 @@ static void test_toggle(void)
         press(back_button[i] | CAPTURE);
         CHECK(press(back_button[i]) == SWITCH_BACK_SWAP && back.off == expected);
         expected ^= what[i];
+        CHECK(switch_back_is_mode(&back) == !what[i]);  // L4 only
         CHECK(switch_back_toggle(&back, now) == (what[i] != 0) && back.off == expected);
         // One buzz = off, two = on, none = nothing belongs to it
         CHECK(buzzes(back_button[i], &on_ms) == (!what[i] ? 0 : expected & what[i] ? 1 : 2) && on_ms < 400);

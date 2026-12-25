@@ -112,6 +112,11 @@ bool switch_back_toggle(switch_back_t* b, uint32_t now_ms)
     return false;
 }
 
+bool switch_back_is_mode(const switch_back_t* b)
+{
+    return b->held == JP_BUTTON_L4;
+}
+
 uint32_t switch_back_apply(const switch_back_t* b, uint32_t buttons)
 {
     if (b->state == SWITCH_BACK_CHOOSING) return 0;

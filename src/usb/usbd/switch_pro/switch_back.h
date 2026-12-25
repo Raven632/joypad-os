@@ -6,8 +6,8 @@
 // The host knows no back buttons, so each one repeats an ordinary button that the player
 // chooses on the controller. Everything starts with holding a back button and pressing the
 // button the console knows as Capture:
-//   let go of Capture    SWITCH_BACK_SWAP, and the mode decides: change between Pro Controller
-//                        and mouse, or switch_back_toggle()
+//   let go of Capture    SWITCH_BACK_SWAP, and the mode decides: change to another mode, or
+//                        switch_back_toggle()
 //   keep holding it      one buzz: the next button pressed is what the back button will do.
 //                        Two buzzes confirm it. Pressing the back button itself takes its
 //                        job away again (one long buzz). Without a press nothing changes.
@@ -55,6 +55,10 @@ switch_back_event_t switch_back_update(switch_back_t* b, uint32_t buttons, uint3
 // Right after SWITCH_BACK_SWAP: switches off or on again what belongs to the back button that
 // was held. One buzz = off, two = on. Returns false when nothing belongs to it.
 bool switch_back_toggle(switch_back_t* b, uint32_t now_ms);
+
+// Right after SWITCH_BACK_SWAP: L4 was held, which has nothing to switch off. Where the others
+// do, it changes the mode.
+bool switch_back_is_mode(const switch_back_t* b);
 
 // The buttons for the host, after switch_back_update()
 uint32_t switch_back_apply(const switch_back_t* b, uint32_t buttons);

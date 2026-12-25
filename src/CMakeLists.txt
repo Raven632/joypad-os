@@ -1464,6 +1464,7 @@ joypad_add_btstack(joypad_usb_rp2350usba)
 # --- The same board as a pair of Joy-Con 2 ---
 # Core 1 reads the native USB wire to be a hub with two devices. It must never use the flash:
 # core 0 writes settings there without asking (CONFIG_NO_FLASH_LOCKOUT).
+option(JOYCON2_PAIR_SWAP "Also a Pro Controller: L4 with Capture changes between the two" OFF)
 option(JOYCON2_PAIR_TRIAL "Counters and a way back to the bootloader for tests at a PC" OFF)
 option(JOYCON2_PAIR_DIARY "Notes in the flash about what a console does, to be read at a PC" OFF)
 option(JOYCON2_PAIR_TRACE "With JOYCON2_PAIR_TRIAL: also the last steps of core 1" OFF)
@@ -1479,6 +1480,7 @@ target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
     APP_NAME="usb2usb"
     CONFIG_JOYCON2_PAIR=1
     CONFIG_NO_FLASH_LOCKOUT=1
+    $<$<BOOL:${JOYCON2_PAIR_SWAP}>:CONFIG_JOYCON2_PAIR_SWAP=1>
     $<$<BOOL:${JOYCON2_PAIR_TRIAL}>:CONFIG_JOYCON2_PAIR_TRIAL=1>
     $<$<BOOL:${JOYCON2_PAIR_TRACE}>:CONFIG_JOYCON2_PAIR_TRACE=1>
     $<$<BOOL:${JOYCON2_PAIR_DIARY}>:CONFIG_JOYCON2_PAIR_DIARY=1>

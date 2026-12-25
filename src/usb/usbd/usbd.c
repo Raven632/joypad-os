@@ -22,6 +22,11 @@
 #include "hardware/clocks.h"
 #include "hardware/vreg.h"
 #include "hub/hub_sie.h"
+#ifdef CONFIG_JOYCON2_PAIR_SWAP
+static bool pair;  // chosen before core 1 starts: otherwise this is a Pro Controller, with TinyUSB
+#else
+#define pair true
+#endif
 #endif
 #include "descriptors/hid_descriptors.h"
 #include "descriptors/sinput_descriptors.h"
@@ -358,7 +363,7 @@ bool usbd_set_mode(usb_output_mode_t mode)
         return false;
     }
 #ifdef CONFIG_JOYCON2_PAIR
-    return false;  // there is only one
+    return false;  // only usbd_swap_mode()
 #endif
 
 #ifdef CONFIG_NGC
@@ -464,6 +469,13 @@ void usbd_swap_mode(usb_output_mode_t mode)
     swap_to = mode;
     swap_since_ms = platform_time_ms();
     tud_disconnect();
+#elif defined(CONFIG_JOYCON2_PAIR_SWAP)
+    flash_t* settings = flash_get_settings();
+    if (!settings || mode == output_mode) return;
+    settings->usb_output_mode = (uint8_t)mode;
+    flash_save_force(settings);
+    platform_sleep_ms(50);
+    platform_reboot();
 #else
     (void)mode;
 #endif
@@ -678,8 +690,11 @@ void usbd_init(void)
     // GameCube config mode: always force CDC-only (ignore flash-saved mode)
     output_mode = USB_OUTPUT_MODE_CDC;
 #endif
+#ifdef CONFIG_JOYCON2_PAIR_SWAP
+    pair = !settings || settings->usb_output_mode != USB_OUTPUT_MODE_SWITCH_PRO;
+#endif
 #ifdef CONFIG_JOYCON2_PAIR
-    output_mode = USB_OUTPUT_MODE_JOYCON2;  // the settings keep the mode of the other firmware
+    output_mode = pair ? USB_OUTPUT_MODE_JOYCON2 : USB_OUTPUT_MODE_SWITCH_PRO;  // nothing else is in this firmware
 #endif
     printf("[usbd] Mode: %s\n", mode_names[output_mode]);
 
@@ -693,7 +708,10 @@ void usbd_init(void)
     usb_serial_str[USB_SERIAL_LEN] = '\0';
     printf("[usbd] Serial: %s\n", usb_serial_str);
 
-#ifndef CONFIG_JOYCON2_PAIR  // core 1 has the USB controller then
+#ifdef CONFIG_JOYCON2_PAIR
+    if (!pair)  // otherwise core 1 has the USB controller
+#endif
+    {
     // Initialize TinyUSB device stack
     tusb_rhport_init_t dev_init = {
         .role = TUSB_ROLE_DEVICE,
@@ -702,7 +720,7 @@ void usbd_init(void)
                  : TUSB_SPEED_AUTO
     };
     tusb_init(0, &dev_init);
-#endif
+    }
 
     // Initialize reports based on mode
     switch (output_mode) {
@@ -900,9 +918,11 @@ static void usbd_try_remote_wakeup(void)
 void usbd_task(void)
 {
 #ifdef CONFIG_JOYCON2_PAIR
-    usbd_send_report(0);
-    current_mode->task();
-    return;
+    if (pair) {
+        usbd_send_report(0);
+        current_mode->task();
+        return;
+    }
 #endif
     // TinyUSB device task - runs from core0 main loop
     // On ESP32 (FreeRTOS), tud_task() blocks forever (UINT32_MAX timeout).
@@ -1635,13 +1655,26 @@ static bool usbd_get_feedback(output_feedback_t* fb)
     }
 }
 
+#ifdef CONFIG_JOYCON2_PAIR_SWAP
+// Core 0 writes the settings without asking (CONFIG_NO_FLASH_LOCKOUT), so core 1 must not
+// run from the flash in the other mode either.
+static void __no_inline_not_in_flash_func(usbd_core1)(void)
+{
+    if (pair) hub_sie_core1();
+    (void)save_and_disable_interrupts();
+    while (true) __wfi();
+}
+#elif defined(CONFIG_JOYCON2_PAIR)
+#define usbd_core1 hub_sie_core1
+#endif
+
 const OutputInterface usbd_output_interface = {
     .name = "USB",
     .target = OUTPUT_TARGET_USB_DEVICE,
     .init = usbd_init,
     .task = usbd_task,
 #ifdef CONFIG_JOYCON2_PAIR
-    .core1_task = hub_sie_core1,
+    .core1_task = usbd_core1,
 #else
     .core1_task = NULL,  // Runs from core0 task - doesn't need dedicated core
 #endif
@@ -2052,6 +2085,11 @@ enum {
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void)langid;
+
+#if defined(CONFIG_JOYCON2_PAIR_SWAP) && defined(CONFIG_JOYCON2_PAIR_DIARY)  // for tests at a PC, the pair has the same
+    if (index == 0xE1) platform_reboot_bootloader();
+    if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+#endif
 
     // Joy-Con 2 has more strings and languages than the others
     if (output_mode == USB_OUTPUT_MODE_JOYCON2) {
