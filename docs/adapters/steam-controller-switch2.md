@@ -27,7 +27,14 @@ over USB, which may turn out to be impossible.
 ## Controls
 
 Buttons go by their place: the lower one of the four is A on the Steam Controller and B on the
-console. The "..." button is Capture, the Steam button is Home, a click of the right trackpad is R.
+console. The "..." button is Capture, the Steam button is Home.
+
+| Trackpad | Pair of Joy-Con 2 | Pro Controller |
+|---|---|---|
+| right, finger moves | mouse | turns the camera like the right stick |
+| right, click | R, the left button of the mouse | nothing |
+| left, finger moves | steps through menus like the D-pad | the same |
+| left, click | A | A |
 
 | Hold | and press | |
 |---|---|---|
@@ -36,27 +43,38 @@ console. The "..." button is Capture, the Steam button is Home, a click of the r
 | L5 | "..." | vibration off and on |
 | R5 | "..." | right trackpad off and on |
 | any back button | "..." for a second | one buzz: the next button pressed is what the back button repeats from now on |
-| Steam | Y for half a second | switches the controller off. The Steam button switches it on again |
+| Steam | Y, both until it goes off | switches the controller off, after half a second. The Steam button switches it on again |
 
-One buzz means off, two mean on.
+One buzz means off, two mean on. The back button has to be down before "..." is pressed. What was
+chosen is saved after five seconds, so leave the board plugged in for so long. When Steam is pressed
+first and the console is awake, it takes that for a press of Home and may open its menu.
 
 Without `JOYCON2_PAIR_SWAP` L4 does nothing here. The ordinary firmware of the board
 (`joypad_usb_rp2350usba`) has the Pro Controller and a single right Joy-Con 2, and all four back
-buttons change between them.
+buttons change between them. It also has the hotkeys of Joypad OS, which this one leaves out: "+" with
+D-pad up swaps the shoulder buttons, "-" with the D-pad changes what the D-pad does, and both are
+remembered.
 
 ## The light
 
 | Pair of Joy-Con 2 | |
 |---|---|
-| cyan | the console has not talked to the board yet |
+| cyan | the console has not connected a half yet |
 | orange | one half is connected |
 | blue | both are connected |
 | green | the mouse is in use |
 | white | the console sleeps |
 | white, blinking | trying to wake it |
-| red | it did not wake up. If it stays red, the firmware has failed |
+| red | it did not wake up |
 
-As a Pro Controller the board is magenta.
+| Pro Controller | |
+|---|---|
+| magenta | in use, or waiting for the console |
+| blue | the console sleeps |
+| green | the signal to wake it has been sent |
+| red | it does not allow the signal, or it did not wake up |
+
+Should the firmware ever hang, the board restarts by itself after some seconds.
 
 ## Building
 
@@ -74,6 +92,7 @@ that appears.
 | `JOYCON2_PAIR_SWAP` | a Pro Controller in the same firmware |
 | `JOYCON2_PAIR_DIARY` | notes in the flash about what a console does, to be read at a PC. For developers |
 | `JOYCON2_PAIR_TRIAL` | counters, and back to the bootloader after 20 seconds without a host. For developers |
+| `JOYCON2_PAIR_TRACE` | with `JOYCON2_PAIR_TRIAL`: also the last steps of core 1. For developers |
 
 The tests run on a PC: `make -C tests`.
 
