@@ -344,6 +344,19 @@ static void settle(void)
     }
 }
 
+// A SETUP that is not waited for
+static answer_t knock(uint8_t address)
+{
+    uint8_t setup[8] = { 0x80, 6, 0, 1, 0, 0, 18, 0 };
+    uint16_t len = 8;
+    bool data1 = false;
+    int miss = miss_one_in;
+    miss_one_in = 0;
+    answer_t a = transaction(0x2D, address, 0, setup, &len, &data1);
+    miss_one_in = miss;
+    return a;
+}
+
 // When a device does not hear that the host has got the last packet of this one request, it
 // keeps its old address. Every device has that problem, and hosts try again.
 static void set_address(uint8_t address)
@@ -352,7 +365,15 @@ static void set_address(uint8_t address)
     lose_one_in = 0;
     CHECK(control(0, 0x00, 5, address, 0, 0, NULL) == 0);
     lose_one_in = lose;
-    settle();
+    if (chance(2)) {
+        settle();
+        return;
+    }
+    // Core 0 may have no time now, but the host uses the address after two milliseconds
+    core0_sleeps = true;
+    serve(FRAME_WORK);
+    CHECK(knock(0) == NOBODY && knock(address) == ACK);
+    core0_sleeps = false;
 }
 
 static void enumerate_hub(uint8_t address)
@@ -469,7 +490,8 @@ static void command(int s)
 static void enumerate(uint8_t hub, uint8_t right, uint8_t left)
 {
     bus_reset_by_host();
-    settle();
+    if (chance(2)) settle();
+    else serve(EVERYTHING);  // the host waits only until somebody answers
     enumerate_hub(hub);
     for (uint16_t port = 1; port <= 2; port++) CHECK(control(hub, 0x23, 3, 8, port, 0, NULL) == 0);
     uint8_t changed = 0;
@@ -645,6 +667,75 @@ static void test_core0_asleep(void)
     CHECK(!hub_sie_failed());
 }
 
+// The host resets the bus while core 0 has no time: the old addresses must not get in the way
+static void test_reset_unnoticed(void)
+{
+    miss_one_in = lose_one_in = 0;
+    for (uint32_t s = 1; s <= 300; s++) {
+        seed = s * 7919;
+        uint8_t hub = (uint8_t)(1 + chance(9)), right = (uint8_t)(hub + 1 + chance(3)), left = (uint8_t)(right + 1 + chance(3));
+        enumerate(hub, right, left);
+        for (int i = chance(60); i; i--) poll_reports();
+        if (chance(2)) output(1);
+        core0_sleeps = true;
+        bus_reset_by_host();
+        serve(EVERYTHING);
+        for (int i = 0; i < 20; i++) {
+            CHECK(knock(0) == ACK);
+            CHECK(knock(hub) == NOBODY && knock(right) == NOBODY && knock(left) == NOBODY);
+        }
+        core0_sleeps = false;
+    }
+    enumerate(3, 4, 5);
+    for (int i = 0; i < 100; i++) poll_reports();
+    CHECK(!hub_sie_failed());
+}
+
+// The host does not get through with one half and gives it up at address 0: the other one works
+static void test_half_given_up(void)
+{
+    enumerate(3, 4, 5);
+    host[1].streaming = host[2].streaming = false;
+    for (int port = 1; port <= 2; port++) {
+        CHECK(control(3, 0x23, 3, 4, (uint16_t)port, 0, NULL) == 0);
+        while (!(port_status(port) & 0x00100000)) {}
+        CHECK(control(3, 0x23, 1, 20, (uint16_t)port, 0, NULL) == 0);
+        CHECK(control(0, 0x80, 6, 0x0100, 0, 18, data) == 18 && data[0] == (uint8_t)(port * 50 + 7));
+        enumerate_half(3 - port, (uint8_t)(7 + port));
+        CHECK((port_status(port) & 0xFFFF) == 0x0101);  // connected, not enabled
+        for (int i = 0; i < 100; i++) poll_reports();
+        command(3 - port);
+        host[3 - port].streaming = false;
+    }
+}
+
+// After SET_INTERFACE both sides start with DATA0 again
+static void test_set_interface(void)
+{
+    for (int i = 0; i < 40; i++) {
+        seed = 1000 + (uint32_t)i;
+        if (!(i % 10)) enumerate(3, 4, 5);
+        int s = 1 + (int)chance(2);
+        for (uint32_t k = chance(4); k; k--) command(s);
+        for (uint32_t k = chance(4); k; k--) output(s);
+        settle();
+        uint16_t interface = (uint16_t)chance(2);
+        host[s].streaming = false;  // a report that is lost now is no mistake of ours
+        CHECK(control(host[s].address, 0x01, 11, 0, interface, 0, NULL) == 0);
+        if (interface) host[s].in2 = host[s].out2 = false;
+        else host[s].in1 = host[s].out1 = false;
+        host[s].streaming = true;
+        for (int k = 0; k < 20; k++) poll_reports();
+        command(s);
+        output(s);
+        settle();
+        CHECK(outputs_got[s] == outputs_sent[s]);
+    }
+    CHECK(control(4, 0x01, 11, 1, 0, 0, NULL) == -1 && control(4, 0x01, 11, 0, 2, 0, NULL) == -1);
+    CHECK(control(3, 0x01, 11, 0, 0, 0, NULL) == 0);
+    host[0].change = false;
+}
+
 static void test_unplugged(void)
 {
     enumerate(3, 4, 5);
@@ -663,6 +754,14 @@ static void test_unplugged(void)
     core0();
     CHECK(hub_usb_suspended());
     CHECK(control(3, 0x80, 0, 0, 0, 2, data) == 2 && !hub_usb_suspended());
+    model_status |= USB_SIE_STATUS_SUSPENDED_BITS;
+    serve(EVERYTHING);
+    core0();
+    core0();
+    CHECK(hub_usb_suspended());  // after our own signal the host may only go on with the reports
+    for (int i = 0; i < 20; i++) poll_reports();
+    settle();
+    CHECK(!hub_usb_suspended());
 
     // The host switches a port off and on
     CHECK(control(3, 0x23, 1, 8, 2, 0, NULL) == 0);
@@ -687,9 +786,8 @@ int main(void)
     (void)mirror;
     test_wire();
     ready = true;
-    route = &routes[0];
-    hub_route_build(&routes[0], (uint8_t[HUB_SLOTS]){ 0, HUB_NO_ADDRESS, HUB_NO_ADDRESS });
-    route_next = 1;
+    hub_route_build(&routes[ROUTE_START], (uint8_t[HUB_SLOTS]){ 0, HUB_NO_ADDRESS, HUB_NO_ADDRESS });
+    route = &routes[ROUTE_START];
     pipes_of = NONE;
     hub_usb_init();
 
@@ -698,6 +796,9 @@ int main(void)
     for (uint32_t s = 1; s <= 12; s++) test_life(0, 40, 100 + s);
     for (uint32_t s = 1; s <= 12; s++) test_life(50, 40, 200 + s);
     test_core0_asleep();
+    test_reset_unnoticed();
+    test_half_given_up();
+    test_set_interface();
     test_unplugged();
     printf("hub: %u tokens, %u reports right, %u left, %d checks, %d failed\n",
            bus_tokens, reports_read[1], reports_read[2], checks, failures);

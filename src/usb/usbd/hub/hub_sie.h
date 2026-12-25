@@ -66,6 +66,12 @@ void hub_sie_open(uint8_t slot, bool open);
 // Who has which address. The devices in forget (bits) lose everything.
 void hub_sie_route(const uint8_t address[HUB_SLOTS], uint8_t forget);
 
+// The same, but later: when the host has got the confirmation of the SET_ADDRESS that slot is
+// answering now. Call it before that is sent. The host may use the new address two milliseconds
+// later, and core 0 can be busy for much longer. hub_sie_route() before that takes it back;
+// it has to follow after DONE as well.
+void hub_sie_route_after(uint8_t slot, const uint8_t address[HUB_SLOTS]);
+
 // For tests with a PC: how well it goes
 typedef struct {
     uint32_t tokens[HUB_SLOTS];

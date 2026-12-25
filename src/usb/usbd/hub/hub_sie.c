@@ -33,8 +33,15 @@ typedef struct {
 static volatile entry_t entries[ENTRIES];
 static volatile uint32_t entry_in, entry_out;
 
-static hub_route_t routes[2];
-static uint32_t route_next;
+// Two for hub_sie_route() in turn, two for hub_sie_route_after(), and one that never changes
+#define ROUTE_AFTER 2
+#define ROUTE_START 4  // after a reset: only the hub, with address 0
+static hub_route_t routes[5];
+static uint32_t route_next, route_after_next;
+
+// The route that core 1 takes by itself when a confirmation is out, or 0
+#define PROMISE(slot, number, n) (0x80000000 | (uint32_t)(number) << 16 | (uint32_t)(slot) << 8 | (n))
+static volatile uint32_t promise;
 
 // What core 0 wants from core 1, and waits for
 #define ORDER          0x80000000
@@ -179,6 +186,16 @@ HUB_INLINE void note_setup(uint32_t slot)
     trace('S', slot, memory[AT_SETUP + 1]);
 }
 
+// The host knows that its SET_ADDRESS was accepted: from now on it uses the new address
+static void HUB_RAM(keep_promise)(uint32_t slot)
+{
+    uint32_t what = promise, n = what & 0xFF;
+    if (what != PROMISE(slot, setup_number[slot], n)) return;
+    promise = 0;
+    route = &routes[n];
+    if (slot == active) hw_set_address(route->address[slot] & 0x7F);
+}
+
 // Notes what the controller has done for the devices it had then. Everything this leaves in
 // the memory stays there until finish(), which has to come before the next SETUP and before
 // EP0 gets other data. A buffer that already has the word of another device is left alone:
@@ -212,6 +229,7 @@ HUB_INLINE void note(uint32_t pending, uint32_t done, uint32_t ep0_slot, uint32_
             trace('D', slot << 8 | n, len);
             if (!wanted[slot][n]) continue;
             wanted[slot][n] = 0;
+            if (n == HUB_EP0_IN && promise) keep_promise(slot);
             if (finished_count == MOST_FINISHED) {
                 failed = true;
                 continue;
@@ -382,6 +400,8 @@ static void HUB_RAM(bus_reset)(void)
     }
     take_back(0, HUB_EP1_IN);
     active = HUB_SLOT_HUB;
+    promise = 0;
+    route = &routes[ROUTE_START];  // the host does not wait until core 0 has heard of the reset
     hw_set_address(0);
     tell_once(HUB_EVENT_RESET);
 }
@@ -726,7 +746,8 @@ void HUB_RAM(hub_sie_core1)(void)
             trace('F', busy, hub_sie_work);
             uint32_t passed = hw_cycles() - read_at;
             // Often the first token follows at once. As long as tokens come, the work is done with them.
-            if (!busy && (hub_sie_work || hw_pending())) serve(passed < FRAME_WORK ? FRAME_WORK - passed : 0);
+            // A new address cannot wait for that: the next token may be for it.
+            if ((!busy || promise) && (hub_sie_work || hw_pending())) serve(passed < FRAME_WORK ? FRAME_WORK - passed : 0);
             busy = false;
             passed = hw_cycles() - read_at;
             if (passed > hub_sie_stats.longest_frame) hub_sie_stats.longest_frame = passed;
@@ -752,9 +773,8 @@ void HUB_RAM(hub_sie_core1)(void)
 void hub_sie_init(void)
 {
     static const uint8_t nobody[HUB_SLOTS] = { 0, HUB_NO_ADDRESS, HUB_NO_ADDRESS };
-    hub_route_build(&routes[0], nobody);
-    route = &routes[0];
-    route_next = 1;
+    hub_route_build(&routes[ROUTE_START], nobody);
+    route = &routes[ROUTE_START];
     active = HUB_SLOT_HUB;
     pipes_of = NONE;
 
@@ -876,9 +896,20 @@ void hub_sie_open(uint8_t slot, bool open)
 
 void hub_sie_route(const uint8_t address[HUB_SLOTS], uint8_t forget)
 {
+    promise = 0;
     hub_route_build(&routes[route_next], address);
     give_order(ORDER_ROUTE(route_next) | ORDER_ALL(forget));
     route_next = !route_next;
+}
+
+void hub_sie_route_after(uint8_t slot, const uint8_t address[HUB_SLOTS])
+{
+    promise = 0;
+    uint32_t n = ROUTE_AFTER + route_after_next;
+    route_after_next = !route_after_next;
+    hub_route_build(&routes[n], address);
+    hw_barrier();
+    promise = PROMISE(slot, setup_seen[slot], n);
 }
 
 bool hub_sie_event(hub_event_t* event)
@@ -897,6 +928,7 @@ bool hub_sie_event(hub_event_t* event)
         data[0] = e->setup[0];
         data[1] = e->setup[1];
         setup_seen[event->slot] = (uint8_t)(what >> 24);
+        if ((promise >> 8 & 0xFF) == event->slot) promise = 0;  // the host has begun something else
     } else if (event->type == HUB_EVENT_DONE && (event->channel & 1)) {
         const volatile uint32_t* from = event->channel == HUB_EP0_OUT ? ep0_out[event->slot]
                                                                       : hw_memory() + data_at(event->slot, event->channel);

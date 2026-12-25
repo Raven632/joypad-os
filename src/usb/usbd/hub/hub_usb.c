@@ -201,6 +201,12 @@ static bool port_set(uint8_t port, uint16_t feature)
             return true;
         case 4:  // reset
             if (!(p->status & CONNECTION)) return true;
+            for (uint8_t other = 1; other <= PORTS; other++) {
+                // The host has given that one up before it got an address. Two cannot share address 0
+                if (other == port || address[other]) continue;
+                forget(other);
+                ports[other - 1].status &= (uint16_t)~(ENABLED | SUSPENDED);
+            }
             forget(port);
             p->status = (uint16_t)((p->status | RESETTING) & ~(ENABLED | SUSPENDED));
             p->reset_since_us = event_us;
@@ -373,6 +379,7 @@ static bool standard_request(uint8_t slot)
         return data && reply(slot, data, len);
     }
     if (to == 0) {
+        uint8_t later[HUB_SLOTS];
         switch (c->request) {
             case 0:  // GET_STATUS: self-powered
                 return in && reply_word(slot, d->may_wake ? 3 : 1, 2);
@@ -384,6 +391,9 @@ static bool standard_request(uint8_t slot)
             case 5:  // SET_ADDRESS, valid after this transfer
                 if (in || c->length || c->value > 127) return false;
                 c->new_address = (uint8_t)c->value;
+                memcpy(later, address, sizeof(later));
+                later[slot] = c->new_address;
+                hub_sie_route_after(slot, later);
                 return accept(slot);
             case 8:  // GET_CONFIGURATION
                 return in && reply_word(slot, d->configuration, 1);
@@ -402,7 +412,12 @@ static bool standard_request(uint8_t slot)
         if (c->index >= (slot == HUB_SLOT_HUB ? 1 : 2)) return false;
         if (c->request == 0 && in) return reply_word(slot, 0, 2);
         if (c->request == 10 && in) return reply_word(slot, 0, 1);      // GET_INTERFACE
-        return c->request == 11 && !in && !c->value && !c->length && accept(slot);
+        if (c->request != 11 || in || c->value || c->length || !d->configuration) return false;
+        uint8_t first = slot == HUB_SLOT_HUB || !c->index ? HUB_EP1_IN : HUB_EP2_IN;  // SET_INTERFACE
+        for (uint8_t channel = first; channel < first + 2; channel++) {
+            if (has_pipe(slot, channel)) pipe_restart(slot, channel);
+        }
+        return accept(slot);
     }
     if (to == 2) {
         bool control = (c->index & ~0x0080) == 0;
@@ -583,6 +598,7 @@ void hub_usb_event(const hub_event_t* event, uint32_t now_us)
             setup(event->slot, event->data);
             break;
         case HUB_EVENT_DONE:
+            suspended = false;  // the same for the one who only fetches reports
             if (event->channel < HUB_EP1_IN) control_done(event->slot, event->channel, event->data, event->len);
             else pipe_done(event->slot, event->channel, event->data, event->len);
             break;
