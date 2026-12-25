@@ -335,8 +335,38 @@ static void trial_task(void)
 #endif
 
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
+// Asked by a PC: the way that waking a host can take, without a sleeping host
+#define OFF_BUS_MS 250
 static bool leave_once;
+static void leave_task(void)
+{
+    static bool off;
+    static uint32_t since_ms;
+    uint32_t now = platform_time_ms();
+    if (leave_once) {
+        leave_once = false;
+        off = true;
+        since_ms = now;
+        hub_sie_disconnect();
+        hub_usb_init();
+    }
+    if (!off || now - since_ms < OFF_BUS_MS) return;
+    off = false;
+    hub_sie_connect();
+}
 #endif
+
+// Core 1 has lost something and will not get it back. The red light can be seen for a moment.
+#define FAILED_MS 1000
+static void restart_if_failed(void)
+{
+    static uint32_t well_ms;
+    uint32_t now = platform_time_ms();
+    if (!hub_sie_failed()) well_ms = now;
+    else if (now - well_ms >= FAILED_MS) platform_reboot();
+}
+
+#define MOST_EVENTS 32  // at once: without a host the bus can look like one reset after the other
 
 static void pair_task(void)
 {
@@ -349,15 +379,10 @@ static void pair_task(void)
     use_buttons(back.before);  // time passes, too
     wake_host();
     update_light();
+    restart_if_failed();
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     hub_diary_task(host_active());
-    if (leave_once) {  // asked by a PC, to try the way back without a sleeping host
-        leave_once = false;
-        hub_sie_disconnect();
-        hub_usb_init();
-        platform_sleep_ms(250);
-        hub_sie_connect();
-    }
+    leave_task();
 #endif
 #ifdef CONFIG_JOYCON2_PAIR_TRIAL
     trial_task();
@@ -365,7 +390,7 @@ static void pair_task(void)
 
     uint32_t now_us = platform_time_us();
     hub_event_t event;
-    while (hub_sie_event(&event)) hub_usb_event(&event, now_us);
+    for (int i = 0; i < MOST_EVENTS && hub_sie_event(&event); i++) hub_usb_event(&event, now_us);
     hub_usb_task(now_us);
     for (uint8_t slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
         send_reply(slot);
@@ -413,6 +438,8 @@ static const char* text_of(uint8_t slot, uint8_t index)
     if (index == 0xE1) reset_usb_boot(0, 0);
     if (index == 0xE6) leave_once = true;
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
+    if (index == 0xE9) while (true) {}  // hangs: does the board come back?
+    if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?
     const char* line = hub_diary_text(index);
     if (line) return line;
 #endif

@@ -21,7 +21,9 @@
 #ifdef CONFIG_JOYCON2_PAIR
 #include "hardware/clocks.h"
 #include "hardware/vreg.h"
+#include "hardware/watchdog.h"
 #include "hub/hub_sie.h"
+#define HANG_MS 5000  // then the board restarts
 #ifdef CONFIG_JOYCON2_PAIR_SWAP
 static bool pair;  // chosen before core 1 starts: otherwise this is a Pro Controller, with TinyUSB
 #else
@@ -860,6 +862,12 @@ void usbd_init(void)
     // Register tap callback for event-driven input (push-based notification)
     router_set_tap(OUTPUT_TARGET_USB_DEVICE, usbd_on_input);
 
+#ifdef CONFIG_JOYCON2_PAIR
+    // Whatever goes wrong, nobody should have to pull the cable. The longest breaks of the main
+    // loop are some tenths of a second: writing the flash, and a device at the host port.
+    watchdog_enable(HANG_MS, true);
+#endif
+
     printf("[usbd] Initialization complete\n");
 }
 
@@ -918,6 +926,7 @@ static void usbd_try_remote_wakeup(void)
 void usbd_task(void)
 {
 #ifdef CONFIG_JOYCON2_PAIR
+    watchdog_update();
     if (pair) {
         usbd_send_report(0);
         current_mode->task();
@@ -2089,6 +2098,8 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 #if defined(CONFIG_JOYCON2_PAIR_SWAP) && defined(CONFIG_JOYCON2_PAIR_DIARY)  // for tests at a PC, the pair has the same
     if (index == 0xE1) platform_reboot_bootloader();
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+    if (index == 0xE9) while (true) {}  // hangs: does the board come back?
+    if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?
 #endif
 
     // Joy-Con 2 has more strings and languages than the others
