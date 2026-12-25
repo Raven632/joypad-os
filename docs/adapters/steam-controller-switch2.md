@@ -15,7 +15,7 @@ This is an experiment by hobbyists. It has nothing to do with Valve or Nintendo.
 | Gyro and vibration | on a Switch 2 | on a Switch 2 |
 | Right trackpad | mouse, on a Switch 2 | turns the camera |
 | Left trackpad | steps through menus | steps through menus |
-| Changing between the two (`JOYCON2_PAIR_SWAP`) | not tried on hardware yet | not tried on hardware yet |
+| Changing between the two (`JOYCON2_PAIR_SWAP`) | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Back buttons that repeat another one | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Switching gyro, vibration or trackpad off | at a PC, on a Switch 2 not yet | not tried on hardware yet |
 | Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
@@ -31,7 +31,7 @@ console. The "..." button is Capture, the Steam button is Home, a click of the r
 
 | Hold | and press | |
 |---|---|---|
-| L4 | "..." | changes between the pair and the Pro Controller. The board restarts and remembers it |
+| L4 | "..." | changes between the pair and the Pro Controller. The board restarts, which takes two or three seconds, and remembers it |
 | R4 | "..." | gyro off and on |
 | L5 | "..." | vibration off and on |
 | R5 | "..." | right trackpad off and on |
