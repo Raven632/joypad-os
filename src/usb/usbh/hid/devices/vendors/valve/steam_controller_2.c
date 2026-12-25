@@ -22,6 +22,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "steam_controller_2.h"
+#ifdef CONFIG_SC2_TUNES
+#include "sc2_tune.h"
+#endif
 #include "core/buttons.h"
 #include "core/input_event.h"
 #include "core/router/router.h"
@@ -86,6 +89,9 @@ static bool     batt_charging[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static bool     has_input[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // router holds a state from us
 static bool     lizard_used[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];   // the same, from a mouse or keyboard interface
 static sc2_off_t off_wish[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // Steam + Y
+#ifdef CONFIG_SC2_TUNES
+static sc2_tune_t tune[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
+#endif
 #if SC2_DEBUG
 static uint8_t  logged_report_id[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 #endif
@@ -93,6 +99,7 @@ static uint8_t  logged_report_id[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 // The SC2 auto-stops rumble after a ~50ms hardware safety timeout, so an active
 // rumble must be re-sent on an interval (SDL uses 40ms).
 #define SC2_RUMBLE_RESEND_MS 40
+#define SC2_OUTPUT_MOST 10  // a haptic report with its ID
 
 // --- DeviceInterface callbacks --------------------------------------------
 
@@ -149,6 +156,9 @@ static void sc2_forget_lizard(uint8_t dev_addr) {
 // powering off with the Steam button would otherwise leave Home pressed.
 static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
     memset(&off_wish[dev_addr][instance], 0, sizeof(sc2_off_t));
+#ifdef CONFIG_SC2_TUNES
+    memset(&tune[dev_addr][instance], 0, sizeof(sc2_tune_t));
+#endif
     sc2_forget_lizard(dev_addr);
     if (!has_input[dev_addr][instance]) return;  // the puck may repeat its status
     hub_diary('G', instance, NULL, 0);
@@ -187,24 +197,43 @@ static bool sc2_switch_off(uint8_t dev_addr, uint8_t instance) {
                               report, sizeof(report));
 }
 
+// Haptic commands are OUTPUT reports — sent on the vendor interface's interrupt-OUT
+// endpoint (a FEATURE SET_REPORT is accepted but silently ignored).
+// Returns false when the endpoint is busy: the caller tries again on the next tick.
+static bool sc2_send_output(uint8_t dev_addr, uint8_t instance, uint8_t id, const uint8_t* payload, uint8_t len) {
+    static uint8_t report[SC2_OUTPUT_MOST];  // outlives an async control transfer
+    if (len >= sizeof(report) || !tuh_hid_send_ready(dev_addr, instance)) return false;
+
+    report[0] = id;
+    memcpy(&report[1], payload, len);
+    if (tuh_hid_send_report(dev_addr, instance, id, &report[1], len)) return true;
+    // No interrupt-OUT endpoint: use a control OUTPUT SET_REPORT.
+    return tuh_hid_set_report(dev_addr, instance, 0, HID_REPORT_TYPE_OUTPUT, report, len + 1);
+}
+
 // Rumble via the HAPTIC_RUMBLE output report (0x80). The magnitude rides entirely
 // on the per-motor "speed" fields (SDL passes the 0..65535 rumble value straight
-// through); gain stays 0 dB. It is an OUTPUT report — sent on the vendor interface's
-// interrupt-OUT endpoint (a FEATURE SET_REPORT is accepted but silently ignored).
-// Ref: SDL src/joystick/hidapi/SDL_hidapi_steam_triton.c.
-// Returns false when the endpoint is busy: the caller tries again on the next tick.
+// through); gain stays 0 dB. Ref: SDL src/joystick/hidapi/SDL_hidapi_steam_triton.c.
 static bool sc2_send_rumble(uint8_t dev_addr, uint8_t instance, uint8_t left, uint8_t right) {
-    if (!tuh_hid_send_ready(dev_addr, instance)) return false;
-
-    static uint8_t report[1 + SC2_RUMBLE_PAYLOAD_LEN];  // outlives an async control transfer
-    report[0] = SC2_RUMBLE_REPORT_ID;
-    sc2_rumble_payload(left, right, &report[1]);
-    if (tuh_hid_send_report(dev_addr, instance, SC2_RUMBLE_REPORT_ID, &report[1], SC2_RUMBLE_PAYLOAD_LEN)) {
-        return true;
-    }
-    // No interrupt-OUT endpoint: use a control OUTPUT SET_REPORT.
-    return tuh_hid_set_report(dev_addr, instance, 0, HID_REPORT_TYPE_OUTPUT, report, sizeof(report));
+    uint8_t payload[SC2_RUMBLE_PAYLOAD_LEN];
+    sc2_rumble_payload(left, right, payload);
+    return sc2_send_output(dev_addr, instance, SC2_RUMBLE_REPORT_ID, payload, sizeof(payload));
 }
+
+#ifdef CONFIG_SC2_TUNES
+// Sends the notes that are due. Returns whether the motors belong to the tune.
+static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
+    sc2_tune_t* t = &tune[dev_addr][instance];
+    uint8_t payload[SC2_TONE_PAYLOAD_LEN];
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    if (has_input[dev_addr][instance] && sc2_tune_probe_due(payload) &&
+        sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_probe_sent();
+#endif
+    if (sc2_tune_due(t, now, payload) &&
+        sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_sent(t);
+    return sc2_tune_playing(t, now);
+}
+#endif
 
 static void sc2_task(uint8_t dev_addr, uint8_t instance,
                      device_output_config_t *config) {
@@ -230,6 +259,10 @@ static void sc2_task(uint8_t dev_addr, uint8_t instance,
         sc2_disable_lizard(dev_addr, instance);
         last_lizard_ms[dev_addr][instance] = now;
     }
+
+#ifdef CONFIG_SC2_TUNES
+    if (sc2_play(dev_addr, instance, now)) return;
+#endif
 
     // Rumble: send on change, then keep re-sending every ~40ms while active so the
     // hardware safety timeout doesn't cut it off.
@@ -394,6 +427,9 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
     if (!has_input[dev_addr][instance]) {
         hub_diary('N', instance, NULL, 0);
         router_note_controller_on();
+#ifdef CONFIG_SC2_TUNES
+        sc2_tune_start(&tune[dev_addr][instance], sc2_tune_chosen(), platform_time_ms());
+#endif
     }
     has_input[dev_addr][instance] = true;
 

@@ -20,6 +20,9 @@
 #include "core/router/router.h"
 #include "core/services/leds/leds.h"
 #include "core/services/storage/flash.h"
+#ifdef CONFIG_SC2_TUNES
+#include "usb/usbh/hid/devices/vendors/valve/sc2_tune.h"
+#endif
 #include <string.h>
 
 static switch_pro_t pro;
@@ -241,6 +244,9 @@ static void switch_pro_mode_task(void)
 {
     use_buttons(back.before);  // time passes, too
     wake_host();
+#ifdef CONFIG_SC2_TUNES
+    sc2_tune_choose(IS_OFF(SWITCH_OFF_RUMBLE) ? SC2_TUNE_NONE : SC2_TUNE_PRO);
+#endif
 
     bool mounted = tud_mounted();
     if (mounted && !was_mounted) {

@@ -1465,6 +1465,7 @@ joypad_add_btstack(joypad_usb_rp2350usba)
 # Core 1 reads the native USB wire to be a hub with two devices. It must never use the flash:
 # core 0 writes settings there without asking (CONFIG_NO_FLASH_LOCKOUT).
 option(JOYCON2_PAIR_SWAP "Also a Pro Controller: L4 with Capture changes between the two" OFF)
+option(JOYCON2_PAIR_TUNES "The Steam Controller plays a short tune when it comes, another one in each mode" OFF)
 option(JOYCON2_PAIR_TRIAL "Counters and a way back to the bootloader for tests at a PC" OFF)
 option(JOYCON2_PAIR_DIARY "Notes in the flash about what a console does, to be read at a PC" OFF)
 option(JOYCON2_PAIR_TRACE "With JOYCON2_PAIR_TRIAL: also the last steps of core 1" OFF)
@@ -1483,6 +1484,7 @@ target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
     CONFIG_NO_FLASH_LOCKOUT=1
     CONFIG_NO_ROUTER_HOTKEYS=1
     $<$<BOOL:${JOYCON2_PAIR_SWAP}>:CONFIG_JOYCON2_PAIR_SWAP=1>
+    $<$<BOOL:${JOYCON2_PAIR_TUNES}>:CONFIG_SC2_TUNES=1>
     $<$<BOOL:${JOYCON2_PAIR_TRIAL}>:CONFIG_JOYCON2_PAIR_TRIAL=1>
     $<$<BOOL:${JOYCON2_PAIR_TRACE}>:CONFIG_JOYCON2_PAIR_TRACE=1>
     $<$<BOOL:${JOYCON2_PAIR_DIARY}>:CONFIG_JOYCON2_PAIR_DIARY=1>
@@ -1492,6 +1494,7 @@ target_sources(joypad_usb_rp2350usba_pair PUBLIC ${COMMON_SOURCES} ${USB_DEVICE_
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/joycon2_pair_mode.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_wire.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_usb.c
+    $<$<BOOL:${JOYCON2_PAIR_TUNES}>:${CMAKE_CURRENT_SOURCE_DIR}/usb/usbh/hid/devices/vendors/valve/sc2_tune.c>
     $<$<BOOL:${JOYCON2_PAIR_DIARY}>:${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_diary.c>
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_sie.c
 )

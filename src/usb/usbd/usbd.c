@@ -23,6 +23,9 @@
 #include "hardware/vreg.h"
 #include "hardware/watchdog.h"
 #include "hub/hub_sie.h"
+#ifdef CONFIG_SC2_TUNES
+#include "usb/usbh/hid/devices/vendors/valve/sc2_tune.h"
+#endif
 #define HANG_MS 5000  // then the board restarts
 #ifdef CONFIG_JOYCON2_PAIR_SWAP
 static bool pair;  // chosen before core 1 starts: otherwise this is a Pro Controller, with TinyUSB
@@ -2098,6 +2101,9 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 #if defined(CONFIG_JOYCON2_PAIR_SWAP) && defined(CONFIG_JOYCON2_PAIR_DIARY)  // for tests at a PC, the pair has the same
     if (index == 0xE1) platform_reboot_bootloader();
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
+#ifdef CONFIG_SC2_TUNES
+    sc2_tune_probe(index, platform_time_ms());
+#endif
     if (index == 0xE9) while (true) {}  // hangs: does the board come back?
     if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?
 #endif

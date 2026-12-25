@@ -22,6 +22,9 @@
 #include "core/router/router.h"
 #include "core/services/leds/leds.h"
 #include "core/services/storage/flash.h"
+#ifdef CONFIG_SC2_TUNES
+#include "usb/usbh/hid/devices/vendors/valve/sc2_tune.h"
+#endif
 #include <string.h>
 #if defined(CONFIG_JOYCON2_PAIR_TRIAL) || defined(CONFIG_JOYCON2_PAIR_DIARY)
 #include "pico/bootrom.h"
@@ -380,6 +383,9 @@ static void pair_task(void)
     wake_host();
     update_light();
     restart_if_failed();
+#ifdef CONFIG_SC2_TUNES
+    sc2_tune_choose(back.off & SWITCH_OFF_RUMBLE ? SC2_TUNE_NONE : SC2_TUNE_PAIR);
+#endif
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     hub_diary_task(host_active());
     leave_task();
@@ -438,6 +444,9 @@ static const char* text_of(uint8_t slot, uint8_t index)
     if (index == 0xE1) reset_usb_boot(0, 0);
     if (index == 0xE6) leave_once = true;
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
+#ifdef CONFIG_SC2_TUNES
+    sc2_tune_probe(index, platform_time_ms());
+#endif
     if (index == 0xE9) while (true) {}  // hangs: does the board come back?
     if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?
     const char* line = hub_diary_text(index);
