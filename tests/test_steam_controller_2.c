@@ -75,9 +75,17 @@ static void test_off(uint32_t start)
     CHECK(sc2_off_buttons(&off, BOTH, start) == 0);
     CHECK(sc2_off_buttons(&off, STEAM, start + SC2_OFF_HOLD_MS - 1) == 0);
     CHECK(!sc2_off_due(&off, start + 5000) && sc2_off_buttons(&off, STEAM, start + 5000) == 0);
-    CHECK(sc2_off_buttons(&off, STEAM | Y, start + 5001) == 0 && !sc2_off_due(&off, start + 5001 + SC2_OFF_HOLD_MS - 1));
-    CHECK(sc2_off_buttons(&off, Y, start + 5002) == 0 && sc2_off_buttons(&off, Y | STEAM, start + 5003) == 0);
-    CHECK(sc2_off_buttons(&off, 0, start + 5004) == 0 && sc2_off_buttons(&off, Y, start + 5005) == Y);
+    for (uint32_t t = 5001; t < 5001 + SC2_OFF_HOLD_MS; t++) {
+        CHECK(sc2_off_buttons(&off, STEAM | Y, start + t) == 0 && !sc2_off_due(&off, start + t));
+    }
+    CHECK(sc2_off_buttons(&off, Y, start + 5502) == 0 && sc2_off_buttons(&off, Y | STEAM, start + 5503) == 0);
+    CHECK(sc2_off_buttons(&off, 0, start + 5504) == 0 && sc2_off_buttons(&off, Y, start + 5505) == Y);
+
+    // The controller falls silent while both are held: no command may wait for it to come back
+    off = (sc2_off_t){ 0 };
+    for (uint32_t t = 0; t < 300; t += 4) CHECK(sc2_off_buttons(&off, BOTH, start + t) == 0 && !sc2_off_due(&off, start + t));
+    for (uint32_t t = SC2_OFF_HOLD_MS; t < 9000; t++) CHECK(!sc2_off_due(&off, start + t));
+    CHECK(sc2_off_buttons(&off, 0, start + 9000) == 0 && !sc2_off_due(&off, start + 9000));
 
     // 01 9F 04 "off!", filled up to 64 bytes
     uint8_t report[SC2_FEATURE_LEN], expected[64] = { 0x01, 0x9F, 0x04, 0x6F, 0x66, 0x66, 0x21 };

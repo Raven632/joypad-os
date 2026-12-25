@@ -68,6 +68,7 @@ static switch_back_event_t choose(switch_back_t* b, uint32_t pressed, uint32_t n
 switch_back_event_t switch_back_update(switch_back_t* b, uint32_t buttons, uint32_t now_ms)
 {
     uint32_t pressed = buttons & ~b->before;
+    uint32_t held = buttons & b->before & BACK_MASK;
     uint32_t since = now_ms - b->state_ms;
     switch_back_event_t event = SWITCH_BACK_NOTHING;
     b->before = buttons;
@@ -76,9 +77,9 @@ switch_back_event_t switch_back_update(switch_back_t* b, uint32_t buttons, uint3
 
     switch (b->state) {
         case SWITCH_BACK_IDLE:
-            if (!(pressed & CAPTURE) || !(buttons & BACK_MASK)) break;
-            b->held = buttons & BACK_MASK;
-            b->hidden |= b->held | CAPTURE;
+            if (!(pressed & CAPTURE) || !held) break;
+            b->held = held;
+            b->hidden |= held | CAPTURE;
             enter(b, SWITCH_BACK_HOLDING, now_ms);
             break;
         case SWITCH_BACK_HOLDING:
@@ -98,6 +99,11 @@ switch_back_event_t switch_back_update(switch_back_t* b, uint32_t buttons, uint3
             break;
     }
     return event;
+}
+
+void switch_back_cancel(switch_back_t* b)
+{
+    b->state = SWITCH_BACK_IDLE;
 }
 
 bool switch_back_toggle(switch_back_t* b, uint32_t now_ms)

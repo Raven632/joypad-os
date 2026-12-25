@@ -84,6 +84,7 @@ static uint32_t last_rumble_ms[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static uint8_t  batt_level[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];    // 0-100, 0=unknown
 static bool     batt_charging[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
 static bool     has_input[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // router holds a state from us
+static bool     lizard_used[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];   // the same, from a mouse or keyboard interface
 static sc2_off_t off_wish[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];     // Steam + Y
 #if SC2_DEBUG
 static uint8_t  logged_report_id[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_HID];
@@ -125,10 +126,30 @@ static void sc2_disable_lizard(uint8_t dev_addr, uint8_t instance) {
                        settings, sizeof(settings));
 }
 
+// Whether the controller plays gamepad already, on any interface of the device
+static bool sc2_is_native(uint8_t dev_addr) {
+    for (int i = 0; i < CFG_TUH_HID; i++) {
+        if (has_input[dev_addr][i]) return true;
+    }
+    return false;
+}
+
+// Until the first lizard-disable arrives the controller is a mouse and a keyboard. A finger on
+// the pad at that moment becomes a tilted stick, and nothing would ever put it back.
+static void sc2_forget_lizard(uint8_t dev_addr) {
+    for (uint8_t i = 0; i < CFG_TUH_HID; i++) {
+        if (!lizard_used[dev_addr][i]) continue;
+        lizard_used[dev_addr][i] = false;
+        router_device_disconnected(dev_addr, (int8_t)i);
+        remove_players_by_address(dev_addr, i);
+    }
+}
+
 // Release what the controller was holding. The router keeps the last report, so
 // powering off with the Steam button would otherwise leave Home pressed.
 static void sc2_controller_gone(uint8_t dev_addr, uint8_t instance) {
     memset(&off_wish[dev_addr][instance], 0, sizeof(sc2_off_t));
+    sc2_forget_lizard(dev_addr);
     if (!has_input[dev_addr][instance]) return;  // the puck may repeat its status
     hub_diary('G', instance, NULL, 0);
     has_input[dev_addr][instance] = false;
@@ -259,6 +280,8 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
     // rather than dropping them and going dead. Native 0x45 reports fall through.
     if (len < 1 || report[0] != SC2_INPUT_REPORT_ID) {
         uint8_t itf = tuh_hid_interface_protocol(dev_addr, instance);
+        if (itf == HID_ITF_PROTOCOL_NONE || sc2_is_native(dev_addr)) return;
+        lizard_used[dev_addr][instance] = true;
         if (itf == HID_ITF_PROTOCOL_KEYBOARD && device_interfaces[CONTROLLER_KEYBOARD]) {
             device_interfaces[CONTROLLER_KEYBOARD]->process(dev_addr, instance, report, len);
         } else if (itf == HID_ITF_PROTOCOL_MOUSE && device_interfaces[CONTROLLER_MOUSE]) {
@@ -302,6 +325,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         bool held = off->held;
         uint32_t seen = sc2_off_buttons(off, sc2_button_bits(report), platform_time_ms());
         if (off->held != held) hub_diary('K', instance, &off->held, 1);
+        if (off->held && !held) router_note_home_taken();
         if (!(seen & SC2_BUTTON_Y)) buttons &= ~(uint32_t)JP_BUTTON_B4;
         if (!(seen & SC2_BUTTON_STEAM)) buttons &= ~(uint32_t)JP_BUTTON_A1;
     }
@@ -365,6 +389,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
               .clicked = sc2_button_bits(report) & SC2_RIGHT_PAD_CLICK },
         },
     };
+    if (!has_input[dev_addr][instance]) sc2_forget_lizard(dev_addr);
     router_submit_input(&event);
     if (!has_input[dev_addr][instance]) {
         hub_diary('N', instance, NULL, 0);

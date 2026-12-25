@@ -103,9 +103,9 @@ static inline uint32_t sc2_off_buttons(sc2_off_t* off, uint32_t bits, uint32_t n
 // Whether the command has to go out now: call sc2_off_sent() when it is on its way
 static inline bool sc2_off_due(const sc2_off_t* off, uint32_t now_ms)
 {
+    if (now_ms - off->seen_ms >= SC2_OFF_AGAIN_MS) return false;  // nobody listens
     if (!off->sent) return off->held && now_ms - off->since_ms >= SC2_OFF_HOLD_MS;
-    return now_ms - off->sent_ms < SC2_OFF_QUIET_MS && now_ms - off->again_ms >= SC2_OFF_AGAIN_MS &&
-           now_ms - off->seen_ms < SC2_OFF_AGAIN_MS;
+    return now_ms - off->sent_ms < SC2_OFF_QUIET_MS && now_ms - off->again_ms >= SC2_OFF_AGAIN_MS;
 }
 
 static inline void sc2_off_sent(sc2_off_t* off, uint32_t now_ms)

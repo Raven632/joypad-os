@@ -4,7 +4,7 @@
 // Only for builds with CONFIG_JOYCON2_PAIR_DIARY. Nobody can watch the board at a console, so
 // it writes down what the console asks for, when the bus goes to sleep, and what the board
 // tried. Every start of the board has a page of its own, and the last eight are kept. A PC
-// reads them as text (tools: pair_diary.py). Keys of a pairing are never written down.
+// reads them as USB strings, see hub_diary_text(). Keys of a pairing are never written down.
 
 #ifndef HUB_DIARY_H
 #define HUB_DIARY_H

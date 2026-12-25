@@ -90,6 +90,7 @@ static void test_swap(void)
             press(0);
         }
         // The back button is let go first
+        press(back_button[i]);
         press(back_button[i] | CAPTURE);
         CHECK(press(CAPTURE) == SWITCH_BACK_NOTHING && seen == 0);
         CHECK(press(0) == SWITCH_BACK_SWAP && seen == 0);
@@ -104,12 +105,59 @@ static void test_swap(void)
 
     // Several back buttons: a short press changes the mode, a long one does nothing
     uint32_t two = JP_BUTTON_L4 | JP_BUTTON_L5, on_ms;
+    press(two);
     press(two | CAPTURE);
     CHECK(press(two) == SWITCH_BACK_SWAP && press(0) == SWITCH_BACK_NOTHING);
+    press(two);
     press(two | CAPTURE);
     wait(two | CAPTURE, SWITCH_BACK_HOLD_MS + 500);
     CHECK(buzzes(two | CAPTURE, &on_ms) == 0);
     CHECK(press(two) == SWITCH_BACK_NOTHING && press(0) == SWITCH_BACK_NOTHING);
+}
+
+// Sony controllers report a click of the touchpad as Capture and L4 or R4 in the same report
+static void test_touchpad_click(void)
+{
+    uint32_t on_ms;
+    switch_back_init(&back, NULL);
+    press(0);
+    for (int i = 0; i < 4; i++) {
+        for (int k = 0; k < 2; k++) {
+            uint32_t ms = k ? SWITCH_BACK_HOLD_MS + 500 : 200;
+            CHECK(press(back_button[i] | CAPTURE) == SWITCH_BACK_NOTHING && seen == CAPTURE);
+            wait(back_button[i] | CAPTURE, ms);
+            CHECK(press(back_button[i ^ 1] | CAPTURE) == SWITCH_BACK_NOTHING && seen == CAPTURE);  // the finger slides
+            CHECK(press(0) == SWITCH_BACK_NOTHING && seen == 0 && buzzes(0, &on_ms) == 0);
+        }
+    }
+    // A real back button is held during the click: the click's own one does not count
+    press(JP_BUTTON_R5);
+    press(JP_BUTTON_R5 | JP_BUTTON_L4 | CAPTURE);
+    CHECK(press(0) == SWITCH_BACK_SWAP && !switch_back_is_mode(&back) && switch_back_toggle(&back, now));
+    CHECK(back.off == SWITCH_OFF_MOUSE);
+}
+
+// The controller disappears in the middle of a combination: that is not letting go
+static void test_cancel(void)
+{
+    uint32_t on_ms;
+    switch_back_init(&back, NULL);
+    press(0);
+    for (int i = 0; i < 4; i++) {
+        press(back_button[i]);
+        press(back_button[i] | CAPTURE);
+        wait(back_button[i] | CAPTURE, 300);
+        switch_back_cancel(&back);
+        CHECK(press(0) == SWITCH_BACK_NOTHING && seen == 0);
+        wait(0, 2000);
+
+        begin_choice(i);
+        switch_back_cancel(&back);
+        CHECK(press(0) == SWITCH_BACK_NOTHING && seen == 0);
+        CHECK(press(JP_BUTTON_A1) == SWITCH_BACK_NOTHING && seen == JP_BUTTON_A1);  // an ordinary press again
+        CHECK(press(0) == SWITCH_BACK_NOTHING && buzzes(0, &on_ms) == 0);
+        CHECK(!back.job[i]);
+    }
 }
 
 static void test_choose(void)
@@ -228,6 +276,7 @@ static void test_toggle(void)
     CHECK(1u << (back.job[1] - 1) == JP_BUTTON_DU);
 
     // Several back buttons mean none of them
+    press(JP_BUTTON_R4 | JP_BUTTON_L5);
     press(JP_BUTTON_R4 | JP_BUTTON_L5 | CAPTURE);
     CHECK(press(0) == SWITCH_BACK_SWAP && !switch_back_toggle(&back, now) && back.off == expected);
 
@@ -262,6 +311,8 @@ int main(void)
     now = 0;
     test_swap();
     test_choose();
+    test_touchpad_click();
+    test_cancel();
     now = UINT32_MAX - 5000;  // the clock starts again from zero after 49 days
     test_swap();
     now = UINT32_MAX - 5000;

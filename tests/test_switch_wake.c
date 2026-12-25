@@ -62,6 +62,34 @@ static void expect(int line, int r, int d, int c)
 }
 #define EXPECT(r, d, c) expect(__LINE__, r, d, c)
 
+// Steam + Y: the driver hides Steam as soon as Y joins it, which looks like letting go
+static void test_home_taken(void)
+{
+    for (int late = 0; late < 900; late += 150) {
+        start(true);
+        awake = false;
+        run(5000);
+        home = true;
+        run(100 + late);
+        switch_wake_home_taken(&w);
+        home = false;
+        run(20000);
+        EXPECT(0, 0, 0);
+        press(200);  // the next press counts again
+        EXPECT(1, 0, 0);
+        run(7000);
+        EXPECT(1, 1, 1);
+    }
+    // Home was let go in time: too late to take it back
+    start(true);
+    awake = false;
+    run(5000);
+    press(200);
+    switch_wake_home_taken(&w);
+    run(7000);
+    EXPECT(1, 1, 1);
+}
+
 static void test_short_press(void)
 {
     start(true);
@@ -185,6 +213,7 @@ int main(void)
 {
     for (int i = 0; i < 2; i++) {
         test_short_press();
+        test_home_taken();
         test_presses_that_do_not_count();
         test_controller_switched_on();
         test_reconnect();

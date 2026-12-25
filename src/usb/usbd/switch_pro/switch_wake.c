@@ -58,6 +58,11 @@ switch_wake_action_t switch_wake_update(switch_wake_t* w, bool host_active, bool
     return SWITCH_WAKE_RESUME;
 }
 
+void switch_wake_home_taken(switch_wake_t* w)
+{
+    w->press_counts = false;
+}
+
 void switch_wake_refused(switch_wake_t* w, uint32_t now_ms)
 {
     if (w->step == RESUME_SENT) w->step_ms = now_ms - RESUME_WAIT_MS;

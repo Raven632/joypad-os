@@ -4,8 +4,9 @@
 // Pure logic, tested on a PC: tests/test_switch_back.c.
 //
 // The host knows no back buttons, so each one repeats an ordinary button that the player
-// chooses on the controller. Everything starts with holding a back button and pressing the
-// button the console knows as Capture:
+// chooses on the controller. Everything starts with holding a back button and then pressing
+// the button the console knows as Capture. The order matters: a DualShock 4 reports a click of
+// its touchpad as Capture and L4 or R4 at once, and that is only Capture here.
 //   let go of Capture    SWITCH_BACK_SWAP, and the mode decides: change to another mode, or
 //                        switch_back_toggle()
 //   keep holding it      one buzz: the next button pressed is what the back button will do.
@@ -51,6 +52,9 @@ void switch_back_init(switch_back_t* b, const uint8_t stored[SWITCH_BACK_STORED_
 
 // Every input event, and regularly in between with the same buttons.
 switch_back_event_t switch_back_update(switch_back_t* b, uint32_t buttons, uint32_t now_ms);
+
+// The controller has gone: what was begun with it does not count.
+void switch_back_cancel(switch_back_t* b);
 
 // Right after SWITCH_BACK_SWAP: switches off or on again what belongs to the back button that
 // was held. One buzz = off, two = on. Returns false when nothing belongs to it.

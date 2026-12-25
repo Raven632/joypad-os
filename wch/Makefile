@@ -188,6 +188,8 @@ SRC_C += \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_pad_scroll.c \
 	$(JOYPAD)/usb/usbd/switch_pro/switch_back.c \
 	$(JOYPAD)/usb/usbd/joycon2/joycon2_proto.c \
+	$(JOYPAD)/usb/usbd/joycon2/joycon2_motion.c \
+	$(JOYPAD)/usb/usbd/joycon2/joycon2_rumble.c \
 	$(JOYPAD)/usb/usbd/joycon2/switch_pad_mouse.c \
 	$(JOYPAD)/usb/usbd/modes/ps3_mode.c \
 	$(JOYPAD)/usb/usbd/modes/psclassic_mode.c \

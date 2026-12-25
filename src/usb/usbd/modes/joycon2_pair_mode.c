@@ -32,7 +32,6 @@ typedef struct {
     joycon2_t joycon;
     uint8_t   reply[JOYCON2_REPLY_MAX];
     uint16_t  reply_len;  // 0 = nothing to send
-    bool      talked;
 } half_t;
 static half_t halves[HUB_SLOTS];  // the one of the hub is not used
 
@@ -52,7 +51,7 @@ static uint8_t left_device[sizeof(joycon2_device_descriptor)];
 static uint8_t left_report[sizeof(joycon2_report_descriptor)];
 
 typedef enum {
-    LIGHT_WAITING, LIGHT_TALKED, LIGHT_BOTH, LIGHT_MOUSE, LIGHT_FAILED,
+    LIGHT_WAITING, LIGHT_ONE, LIGHT_BOTH, LIGHT_MOUSE, LIGHT_FAILED,
     LIGHT_ASLEEP, LIGHT_CALLING, LIGHT_PAUSE, LIGHT_NOT_HEARD,
 } light_t;
 static light_t light;
@@ -136,13 +135,13 @@ static void use_buttons(uint32_t buttons)
 }
 
 // Both halves are one controller here and turn together.
-static void use_motion(const input_event_t* event)
+static void use_motion(const input_event_t* event, bool sc2)
 {
     if (!event->has_motion || back.off & SWITCH_OFF_GYRO) return;
     int16_t accel[3], gyro[3];
     memcpy(accel, event->accel, sizeof(accel));
     memcpy(gyro, event->gyro, sizeof(gyro));
-    if (motion_source_is_sc2(event->dev_addr, event->instance)) {
+    if (sc2) {
         motion_sc2_to_ds4_frame(accel);
         motion_sc2_to_ds4_frame(gyro);
     }
@@ -151,24 +150,31 @@ static void use_motion(const input_event_t* event)
     }
 }
 
+static void controller_gone(void)
+{
+    switch_back_cancel(&back);
+    switch_wake_home_taken(&wake);
+}
+
 // Only remembers the state: pair_task() sends it.
 static bool pair_send_report(uint8_t player_index, const input_event_t* event,
                              const profile_output_t* profile_out, uint32_t buttons)
 {
     (void)player_index;
+    if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
     stick_x[HUB_SLOT_LEFT] = profile_out->left_x;
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
     stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;
     stick_y[HUB_SLOT_RIGHT] = profile_out->right_y;
-    bool pad = event->has_touch && !(back.off & SWITCH_OFF_MOUSE);
-    switch_pad_mouse_touch(&mouse, platform_time_us(), pad && event->touch[1].active,
-                           pad && event->touch[1].clicked,
+    bool sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
+    bool pads = sc2 && event->has_touch && back.state != SWITCH_BACK_CHOOSING;  // others report fingers on one pad
+    bool right = pads && !(back.off & SWITCH_OFF_MOUSE);
+    switch_pad_mouse_touch(&mouse, platform_time_us(), right && event->touch[1].active, right && event->touch[1].clicked,
                            event->touch[1].x, event->touch[1].y);
-    switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
-                            event->has_touch && event->touch[0].clicked,
+    switch_pad_scroll_touch(&scroll, pads && event->touch[0].active, pads && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
-    use_motion(event);
+    use_motion(event, sc2);
     return true;
 }
 
@@ -202,7 +208,15 @@ static void wake_host(void)
 {
     uint32_t now = platform_time_ms();
     bool active = host_active(), home = (buttons_now & JP_BUTTON_A1) != 0;
-    if (active) calling = false;
+    if (active) {
+        calling = false;
+    } else {  // nobody takes the ways of the fingers, and later they would be old
+        memset(&mouse, 0, sizeof(mouse));
+        memset(&scroll, 0, sizeof(scroll));
+    }
+    static uint8_t homes_taken;
+    if (homes_taken != router_homes_taken_count() || back.state != SWITCH_BACK_IDLE) switch_wake_home_taken(&wake);
+    homes_taken = router_homes_taken_count();
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     static bool home_before;
     if (home != home_before) hub_diary('H', active, &home, 1);
@@ -240,19 +254,19 @@ static light_t light_of_sleep(void)
 
 static void update_light(void)
 {
-    const half_t* right = &halves[HUB_SLOT_RIGHT];
-    const half_t* left = &halves[HUB_SLOT_LEFT];
+    bool right = hub_usb_configured(HUB_SLOT_RIGHT) && halves[HUB_SLOT_RIGHT].joycon.reports_on;
+    bool left = hub_usb_configured(HUB_SLOT_LEFT) && halves[HUB_SLOT_LEFT].joycon.reports_on;
     light_t next = LIGHT_WAITING;
     if (hub_sie_failed()) next = LIGHT_FAILED;
     else if (wake.host_seen && !host_active()) next = light_of_sleep();
-    else if (right->joycon.reports_on && left->joycon.reports_on) next = joycon2_mouse_wanted(&right->joycon) ? LIGHT_MOUSE : LIGHT_BOTH;
-    else if (right->talked || left->talked) next = LIGHT_TALKED;
+    else if (right && left) next = joycon2_mouse_wanted(&halves[HUB_SLOT_RIGHT].joycon) ? LIGHT_MOUSE : LIGHT_BOTH;
+    else if (right || left) next = LIGHT_ONE;
     if (next == light) return;
     light = next;
 
     uint8_t r, g, b;
     switch (next) {
-        case LIGHT_TALKED: leds_set_color(64, 24, 0); break;  // orange: knows one half at least
+        case LIGHT_ONE:    leds_set_color(64, 24, 0); break;  // orange: one half works
         case LIGHT_BOTH:   leds_set_color(0, 0, 64); break;   // blue: both work
         case LIGHT_MOUSE:  leds_set_color(0, 64, 0); break;   // green: with the mouse
         case LIGHT_FAILED:                                    // red: core 1 does not follow,
@@ -295,7 +309,8 @@ static void send_report(uint8_t slot)
     } else {
         lift_mouse(now_us);
         now.on_surface = switch_pad_mouse_take(&mouse, now_us, &now.dx, &now.dy);
-        if (mouse.clicked) now.buttons |= JP_BUTTON_R1;  // the left button of the mouse
+        if (mouse.clicked) now.buttons |= JP_BUTTON_R1;   // the left button of the mouse
+        if (scroll.clicked) now.buttons |= JP_BUTTON_B2;  // A for the left trackpad: only this half has one
     }
     uint8_t report[1 + JOYCON2_REPORT_LEN];
     report[0] = slot == HUB_SLOT_LEFT ? JOYCON2_REPORT_ID_LEFT : JOYCON2_REPORT_ID;
@@ -366,7 +381,6 @@ void hub_usb_configured_cb(uint8_t slot)
 {
     joycon2_connect(&halves[slot].joycon);
     halves[slot].reply_len = 0;
-    halves[slot].talked = false;
 }
 
 void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len)
@@ -380,7 +394,6 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
     if (!answered) return;
     memcpy(h->reply, reply, answered);
     h->reply_len = answered;
-    h->talked = true;
 }
 
 uint16_t hub_usb_request_cb(uint8_t slot, uint8_t request, uint8_t out[HUB_PACKET])

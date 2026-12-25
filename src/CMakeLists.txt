@@ -1468,6 +1468,7 @@ option(JOYCON2_PAIR_SWAP "Also a Pro Controller: L4 with Capture changes between
 option(JOYCON2_PAIR_TRIAL "Counters and a way back to the bootloader for tests at a PC" OFF)
 option(JOYCON2_PAIR_DIARY "Notes in the flash about what a console does, to be read at a PC" OFF)
 option(JOYCON2_PAIR_TRACE "With JOYCON2_PAIR_TRIAL: also the last steps of core 1" OFF)
+if (PICO_BOARD STREQUAL "waveshare_rp2350_usb_a")  # core 1 knows the registers of this chip only
 add_executable(joypad_usb_rp2350usba_pair)
 target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
     CONFIG_USB=1
@@ -1480,6 +1481,7 @@ target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
     APP_NAME="usb2usb"
     CONFIG_JOYCON2_PAIR=1
     CONFIG_NO_FLASH_LOCKOUT=1
+    CONFIG_NO_ROUTER_HOTKEYS=1
     $<$<BOOL:${JOYCON2_PAIR_SWAP}>:CONFIG_JOYCON2_PAIR_SWAP=1>
     $<$<BOOL:${JOYCON2_PAIR_TRIAL}>:CONFIG_JOYCON2_PAIR_TRIAL=1>
     $<$<BOOL:${JOYCON2_PAIR_TRACE}>:CONFIG_JOYCON2_PAIR_TRACE=1>
@@ -1502,6 +1504,7 @@ target_include_directories(joypad_usb_rp2350usba_pair PUBLIC
 target_link_libraries(joypad_usb_rp2350usba_pair PRIVATE ${COMMON_LIBRARIES} tinyusb_device tinyusb_pico_pio_usb hardware_vreg)
 joypad_target_common(joypad_usb_rp2350usba_pair)
 joypad_add_btstack(joypad_usb_rp2350usba_pair)
+endif()
 
 # --- BT to USB (Pico W / Pico 2 W / Waveshare RP2350B-Plus-W built-in Bluetooth) ---
 # Only build when targeting a board with a built-in CYW43 / RM2 radio

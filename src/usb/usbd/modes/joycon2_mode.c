@@ -12,6 +12,7 @@
 #include "device/usbd_pvt.h"
 #include "../tusb_compat.h"
 #include "../usbd_mode.h"
+#include "../motion_source.h"
 #include "../usbd.h"
 #include "descriptors/joycon2_descriptors.h"
 #include "joycon2/joycon2_proto.h"
@@ -93,14 +94,16 @@ static bool joycon2_mode_send_report(uint8_t player_index,
                                      uint32_t buttons)
 {
     (void)player_index;
+    if (event->type == INPUT_TYPE_NONE) switch_back_cancel(&back);  // the controller has gone
     use_buttons(buttons);
     input.x = profile_out->left_x;
     input.y = profile_out->left_y;
-    switch_pad_mouse_touch(&mouse, platform_time_us(), event->has_touch && event->touch[1].active,
-                           event->has_touch && event->touch[1].clicked,
+    // Other controllers report two fingers on one pad
+    bool pads = event->has_touch && back.state != SWITCH_BACK_CHOOSING &&
+                motion_source_is_sc2(event->dev_addr, event->instance);
+    switch_pad_mouse_touch(&mouse, platform_time_us(), pads && event->touch[1].active, pads && event->touch[1].clicked,
                            event->touch[1].x, event->touch[1].y);
-    switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
-                            event->has_touch && event->touch[0].clicked,
+    switch_pad_scroll_touch(&scroll, pads && event->touch[0].active, pads && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
     return true;
 }
@@ -134,6 +137,10 @@ static void joycon2_mode_task(void)
 {
     use_buttons(back.before);  // time passes, too
     update_light();
+    if (!tud_ready()) {  // nobody takes the ways of the fingers, and later they would be old
+        memset(&mouse, 0, sizeof(mouse));
+        memset(&scroll, 0, sizeof(scroll));
+    }
     if (!joycon.reports_on || !tud_hid_ready()) return;
 
     uint32_t now_us = platform_time_us();

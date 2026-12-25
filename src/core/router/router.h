@@ -156,6 +156,12 @@ uint32_t router_ms_since_activity(void);
 void router_note_controller_on(void);
 uint8_t router_controllers_on_count(void);
 
+// A driver keeps the Home button for itself, because it turned out to be a part of a
+// combination. To the outputs it looks as if Home had been let go: they should not take that
+// for a short press.
+void router_note_home_taken(void);
+uint8_t router_homes_taken_count(void);
+
 // This device's OWN battery (controller-style apps with an onboard LiPo). The
 // router stamps it into output states that have no input-device battery, so the
 // SInput report carries real charge_level/plug_status. percent <0 = no battery.

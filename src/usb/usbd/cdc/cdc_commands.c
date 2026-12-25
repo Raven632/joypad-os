@@ -759,6 +759,8 @@ static void cmd_mode_list(const char* json)
     for (int i = 0; i < USB_OUTPUT_MODE_COUNT && pos < (int)sizeof(response_buf) - 50; i++) {
         // Skip DInput (HID) mode - replaced by SInput
         if (i == USB_OUTPUT_MODE_HID) continue;
+        // Reached from Switch Pro mode on the controller, see usbd_swap_mode()
+        if (i == USB_OUTPUT_MODE_JOYCON2) continue;
 
 #ifndef CONFIG_JOYBUS_BRIDGE
         // GBA Link Cable (USB vendor bridge to a forked Dolphin) is an

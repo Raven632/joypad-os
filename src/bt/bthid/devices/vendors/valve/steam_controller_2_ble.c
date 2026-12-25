@@ -242,9 +242,11 @@ static void sc2_ble_process_report(bthid_device_t* device, const uint8_t* data, 
         sc2->event.touch[0].x = pad_x(rd_s16(data, SC2_OFF_LPAD_X));
         sc2->event.touch[0].y = pad_y(rd_s16(data, SC2_OFF_LPAD_Y));
         sc2->event.touch[0].active = lpad;
+        sc2->event.touch[0].clicked = (raw >> SC2_LPAD_CLICK) & 1;
         sc2->event.touch[1].x = pad_x(rd_s16(data, SC2_OFF_RPAD_X));
         sc2->event.touch[1].y = pad_y(rd_s16(data, SC2_OFF_RPAD_Y));
         sc2->event.touch[1].active = rpad;
+        sc2->event.touch[1].clicked = (raw >> SC2_RPAD_CLICK) & 1;
     }
 
     router_submit_input(&sc2->event);

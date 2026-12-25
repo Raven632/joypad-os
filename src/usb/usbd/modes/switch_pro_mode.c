@@ -108,6 +108,12 @@ static void use_buttons(uint32_t buttons)
     input.buttons = switch_back_apply(&back, buttons);
 }
 
+static void controller_gone(void)
+{
+    switch_back_cancel(&back);
+    switch_wake_home_taken(&wake);
+}
+
 // Only remembers the state: switch_pro_mode_task() sends it.
 static bool switch_pro_mode_send_report(uint8_t player_index,
                                         const input_event_t* event,
@@ -115,6 +121,7 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
                                         uint32_t buttons)
 {
     (void)player_index;
+    if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
     input.lx = profile_out->left_x;
     input.ly = profile_out->left_y;
@@ -122,17 +129,18 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     input.ry = profile_out->right_y;
     input.battery = event->battery_level;
     input.charging = event->battery_charging;
-    switch_pad_camera_touch(&pad, event->has_touch && event->touch[1].active && !IS_OFF(SWITCH_OFF_MOUSE),
+    bool sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
+    bool pads = sc2 && event->has_touch && back.state != SWITCH_BACK_CHOOSING;  // others report fingers on one pad
+    switch_pad_camera_touch(&pad, pads && event->touch[1].active && !IS_OFF(SWITCH_OFF_MOUSE),
                             event->touch[1].x, event->touch[1].y);
-    switch_pad_scroll_touch(&scroll, event->has_touch && event->touch[0].active,
-                            event->has_touch && event->touch[0].clicked,
+    switch_pad_scroll_touch(&scroll, pads && event->touch[0].active, pads && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
 
     if (event->has_motion && !IS_OFF(SWITCH_OFF_GYRO)) {
         int16_t accel[3], gyro[3];
         memcpy(accel, event->accel, sizeof(accel));
         memcpy(gyro, event->gyro, sizeof(gyro));
-        if (motion_source_is_sc2(event->dev_addr, event->instance)) {
+        if (sc2) {
             motion_sc2_to_ds4_frame(accel);
             motion_sc2_to_ds4_frame(gyro);
         }
@@ -198,7 +206,14 @@ static void wake_host(void)
 {
     uint32_t now = platform_time_ms();
     bool host_active = tud_mounted() && !tud_suspended();
+    if (!host_active) {  // nobody takes the ways of the fingers, and later they would be old
+        memset(&pad, 0, sizeof(pad));
+        memset(&scroll, 0, sizeof(scroll));
+    }
 
+    static uint8_t homes_taken;
+    if (homes_taken != router_homes_taken_count() || back.state != SWITCH_BACK_IDLE) switch_wake_home_taken(&wake);
+    homes_taken = router_homes_taken_count();
     switch (switch_wake_update(&wake, host_active, (input.buttons & JP_BUTTON_A1) != 0,
                                router_controllers_on_count(), now)) {
         case SWITCH_WAKE_RESUME:

@@ -443,6 +443,10 @@ void router_init(const router_config_t* config) {
     // Copy configuration
     router_config = *config;
 
+#ifdef CONFIG_NO_ROUTER_HOTKEYS
+    // Only one kind of host, which needs every button for itself: "+" with d-pad up is a
+    // press in a game there, not a wish to swap the shoulder buttons for good.
+#else
     // Restore persisted router settings (d-pad mode + shoulder swap) so a saved
     // selection survives a reboot on EVERY app, not just the few that restore
     // themselves. Gated on router_saved so untouched flash is left at defaults.
@@ -463,6 +467,7 @@ void router_init(const router_config_t* config) {
         rt_config.output_configs[t] = &rt_output_config;
     }
     runtime_profile_init(&rt_config);
+#endif
 
     printf(LOG_TAG "Initializing router\n");
     printf(LOG_TAG "  Mode: %s\n",
@@ -920,7 +925,8 @@ static inline void router_merge_mode(const input_event_t* event, output_target_t
                     dev->delta_y = 0;
 
                     // Motion: use first device that has motion data
-                    if (dev->has_motion && !x_current_state.has_motion) {
+                    bool motion_from_here = dev->has_motion && !x_current_state.has_motion;
+                    if (motion_from_here) {
                         x_current_state.has_motion = true;
                         x_current_state.accel[0] = dev->accel[0];
                         x_current_state.accel[1] = dev->accel[1];
@@ -959,6 +965,12 @@ static inline void router_merge_mode(const input_event_t* event, output_target_t
                         x_current_state.instance = dev->instance;
                         x_current_state.type = dev->type;
                         first = false;
+                    }
+                    // Outputs turn motion data by the controller they come from, which may
+                    // not be the first device: a keyboard can be in front of it
+                    if (motion_from_here) {
+                        x_current_state.dev_addr = dev->dev_addr;
+                        x_current_state.instance = dev->instance;
                     }
                 }
                 // Onboard battery fallback (see SIMPLE path) — no input device
@@ -1033,6 +1045,16 @@ void router_note_controller_on(void) {
 
 uint8_t router_controllers_on_count(void) {
     return s_controllers_on;
+}
+
+static volatile uint8_t s_homes_taken = 0;
+
+void router_note_home_taken(void) {
+    s_homes_taken++;
+}
+
+uint8_t router_homes_taken_count(void) {
+    return s_homes_taken;
 }
 
 void router_submit_input(const input_event_t* event) {

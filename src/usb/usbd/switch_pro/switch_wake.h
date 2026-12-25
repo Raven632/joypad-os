@@ -41,6 +41,10 @@ void switch_wake_init(switch_wake_t* w, uint8_t controllers_on);
 switch_wake_action_t switch_wake_update(switch_wake_t* w, bool host_active, bool home_down,
                                         uint8_t controllers_on, uint32_t now_ms);
 
+// The press of Home that is going on belongs to a combination, or the controller has gone: when
+// Home comes up now, nobody has pressed it shortly.
+void switch_wake_home_taken(switch_wake_t* w);
+
 // The host does not allow the resume signal.
 void switch_wake_refused(switch_wake_t* w, uint32_t now_ms);
 
