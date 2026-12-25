@@ -24,6 +24,9 @@
 #include "steam_controller_2.h"
 #ifdef CONFIG_SC2_TUNES
 #include "sc2_tune.h"
+#include "core/services/storage/flash.h"
+#define TUNE_BEGIN_MS 300  // a controller that has just come still gets its settings
+#define TUNE_REST_MS  650  // the last note of an interrupted tune ends by itself
 #endif
 #include "core/buttons.h"
 #include "core/input_event.h"
@@ -175,6 +178,10 @@ static bool sc2_init(uint8_t dev_addr, uint8_t instance) {
     // 0 forces the first task() tick to send the lizard-disable immediately —
     // sending during mount can race the interface coming up, so defer to task().
     last_lizard_ms[dev_addr][instance] = 0;
+#ifdef CONFIG_SC2_TUNES
+    const flash_t* saved = flash_get_settings();
+    if (saved) sc2_tunes_load(saved->tunes);
+#endif
 #if SC2_DEBUG
     logged_report_id[dev_addr][instance] = 0;
 #endif
@@ -226,8 +233,15 @@ static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
     sc2_tune_t* t = &tune[dev_addr][instance];
     uint8_t payload[SC2_TONE_PAYLOAD_LEN];
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
-    if (has_input[dev_addr][instance] && sc2_tune_probe_due(payload) &&
-        sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_probe_sent();
+    if (has_input[dev_addr][instance]) {
+        sc2_tune_id_t id;
+        int8_t gain;
+        if (sc2_tune_probe_tune(&id, &gain)) sc2_tune_start(t, id, gain, now + (sc2_tune_playing(t, now) ? TUNE_REST_MS : 0));
+        if (sc2_tune_probe_due(payload) &&
+            sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_probe_sent();
+    }
+    flash_t* settings = flash_get_settings();
+    if (settings && sc2_tunes_chosen(settings->tunes)) flash_save(settings);
 #endif
     if (sc2_tune_due(t, now, payload) &&
         sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_sent(t);
@@ -244,6 +258,12 @@ static void sc2_task(uint8_t dev_addr, uint8_t instance,
     uint32_t now = platform_time_ms();
 
     sc2_off_t* off = &off_wish[dev_addr][instance];
+#ifdef CONFIG_SC2_TUNES
+    sc2_tune_id_t goodbye = sc2_tune_goodbye();
+    if (sc2_off_decides(off, now, sc2_tune_length(goodbye))) sc2_tune_start(&tune[dev_addr][instance], goodbye, sc2_tune_gain(), now);
+#else
+    sc2_off_decides(off, now, 0);
+#endif
     if (sc2_off_due(off, now)) {
         if (sc2_switch_off(dev_addr, instance)) {
             hub_diary('O', instance, NULL, 0);
@@ -428,7 +448,7 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         hub_diary('N', instance, NULL, 0);
         router_note_controller_on();
 #ifdef CONFIG_SC2_TUNES
-        sc2_tune_start(&tune[dev_addr][instance], sc2_tune_chosen(), platform_time_ms());
+        sc2_tune_start(&tune[dev_addr][instance], sc2_tune_welcome(), sc2_tune_gain(), platform_time_ms() + TUNE_BEGIN_MS);
 #endif
     }
     has_input[dev_addr][instance] = true;

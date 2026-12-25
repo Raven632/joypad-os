@@ -138,7 +138,10 @@ typedef struct {
     uint8_t builtin_disabled_mask;
 
     // Reserved for future global settings (4 bytes, all in use by the Amiga app)
-    uint8_t reserved[4];
+    union {
+        uint8_t reserved[4];
+        uint8_t tunes[2];  // CONFIG_SC2_TUNES, never in one firmware with the Amiga app: see sc2_tune.h
+    };
 
     // Switch Pro and Joy-Con 2 modes: what the back buttons repeat, packed by
     // switch_back_store(). Carved from reserved[] (zero-init → nothing on old flashes).

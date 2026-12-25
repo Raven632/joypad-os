@@ -23,65 +23,130 @@ static void test_payload(void)
 }
 
 // Plays a tune with a driver that can send only now and then, and notes what each motor does
-static void play(sc2_tune_id_t id, uint32_t start, uint32_t busy_ms, int expected)
+static void play(sc2_tune_id_t id, uint32_t start, uint32_t busy_ms)
 {
     sc2_tune_t t;
-    uint32_t ends[8] = { 0 }, first = 0, last_end = 0;
-    bool used[8] = { false };
+    uint32_t ends[5] = { 0 }, first = 0, last_end = 0, length = sc2_tune_length(id);
+    bool used[5] = { false };
     int sent = 0;
     memset(&t, 0, sizeof(t));
     CHECK(!sc2_tune_playing(&t, start));
-    sc2_tune_start(&t, id, start);
-    for (uint32_t ms = 0; ms < 3000; ms++) {
+    sc2_tune_start(&t, id, -6, start + 300);
+    for (uint32_t ms = 0; ms < 4000; ms++) {
         uint8_t p[SC2_TONE_PAYLOAD_LEN];
         uint32_t now = start + ms;
         if (!sc2_tune_due(&t, now, p) || (busy_ms && ms % busy_ms)) continue;
         sc2_tune_sent(&t);
-        sent++;
         CHECK(sc2_tune_playing(&t, now));  // vibration has to wait
-        uint32_t hz = p[2] | (uint32_t)p[3] << 8, length = p[4] | (uint32_t)p[5] << 8;
-        CHECK((p[0] == 3 || p[0] == 4) && (int8_t)p[1] <= 0 && (int8_t)p[1] >= -30);
-        CHECK(hz >= 100 && hz <= 1000 && length >= 20 && length <= 300);
-        if (used[p[0]]) CHECK(ms >= ends[p[0]] + 20);  // a rest between two notes of a motor
+        uint32_t hz = p[2] | (uint32_t)p[3] << 8, note = p[4] | (uint32_t)p[5] << 8;
+        CHECK((p[0] == 3 || p[0] == 4) && (int8_t)p[1] == -6 && !p[6] && !p[7] && !p[8]);
+        CHECK(hz >= 60 && hz <= 1300 && note >= 50 && note <= 600);
+        if (used[p[0]]) CHECK(ms >= ends[p[0]] + (busy_ms ? 1 : 20));  // a rest between two notes of a motor
         used[p[0]] = true;
-        ends[p[0]] = ms + length;
-        if (!first) first = ms;
-        if (ms + length > last_end) last_end = ms + length;
+        ends[p[0]] = ms + note;
+        if (!sent++) first = ms;
+        if (ms + note > last_end) last_end = ms + note;
     }
-    CHECK(sent == expected && !sc2_tune_playing(&t, start + 3000) && t.id == SC2_TUNE_NONE);
-    if (sent) CHECK(first >= 200 && last_end - first < 600);
+    CHECK(!sc2_tune_playing(&t, start + 4000) && t.id == SC2_TUNE_NONE);
+    if (id == SC2_TUNE_NONE || id >= SC2_TUNES) {
+        CHECK(!sent && !length);
+        return;
+    }
+    CHECK(sent >= 2 && used[3] && used[4] && first >= 300 && first <= 300 + busy_ms);
+    // Two notes at once go out one after the other
+    CHECK(last_end >= 300 + length && last_end <= 301 + length + 2 * busy_ms && length < 1700);
 }
 
 static void test_tunes(void)
 {
     static const uint32_t starts[] = { 0, 5000, 0xFFFFFF00u, 0xFFFFFFFFu, 0x7FFFFFFFu };
     for (unsigned i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
-        for (uint32_t busy = 0; busy <= 15; busy += 5) {
-            play(SC2_TUNE_PAIR, starts[i], busy, 2);
-            play(SC2_TUNE_PRO, starts[i], busy, 6);
+        for (uint32_t busy = 0; busy <= 10; busy += 5) {
+            for (int id = SC2_TUNE_NONE; id <= SC2_TUNES; id++) play((sc2_tune_id_t)id, starts[i], busy);
         }
-        play(SC2_TUNE_NONE, starts[i], 0, 0);
-        play(SC2_TUNES, starts[i], 0, 0);
     }
 }
 
 // Nothing can be sent for long: no late notes, and vibration is not held up
 static void test_blocked(void)
 {
-    for (int id = SC2_TUNE_PAIR; id < SC2_TUNES; id++) {
+    for (int id = SC2_TUNE_NONE + 1; id < SC2_TUNES; id++) {
         sc2_tune_t t = { 0 };
         uint8_t p[SC2_TONE_PAYLOAD_LEN];
-        sc2_tune_start(&t, (sc2_tune_id_t)id, 1000);
+        sc2_tune_start(&t, (sc2_tune_id_t)id, 0, 1300);
+        CHECK(!sc2_tune_due(&t, 1299, p) && !sc2_tune_playing(&t, 1299));
         CHECK(sc2_tune_due(&t, 1320, p) && sc2_tune_due(&t, 1330, p));
         CHECK(!sc2_tune_due(&t, 1600, p) && !sc2_tune_playing(&t, 1600) && !sc2_tune_due(&t, 1601, p));
     }
 }
 
+static void set(uint8_t field, uint8_t value)
+{
+    for (int twice = 0; twice < 2; twice++) sc2_tune_probe(0xD8 + field, 0);
+    for (int twice = 0; twice < 2; twice++) sc2_tune_probe(0xF0 + value, 0);
+}
+
+static bool choose(uint8_t pair, uint8_t pro, uint8_t goodbye, uint8_t loud, uint32_t now, uint8_t saved[SC2_TUNES_SAVED])
+{
+    uint8_t v[4] = { pair, pro, goodbye, loud };
+    for (uint8_t i = 0; i < 4; i++) set(i, v[i]);
+    sc2_tune_probe(0xED, now);
+    sc2_tune_probe(0xED, now + 2);
+    return sc2_tunes_chosen(saved);
+}
+
 static void test_choice(void)
 {
-    CHECK(sc2_tune_chosen() == SC2_TUNE_NONE);
-    sc2_tune_choose(SC2_TUNE_PRO);
-    CHECK(sc2_tune_chosen() == SC2_TUNE_PRO);
+    CHECK(sc2_tune_welcome() == SC2_TUNE_NONE && sc2_tune_goodbye() == SC2_TUNE_NONE);  // no mode yet
+    static const uint8_t nothing[SC2_TUNES_SAVED];
+    sc2_tunes_load(nothing);
+    sc2_tunes_mode(SC2_WITH_PAIR, false);
+    CHECK(sc2_tune_welcome() == SC2_TUNE_TWO_NOTES && sc2_tune_goodbye() == SC2_TUNE_NONE && sc2_tune_gain() == -6);
+    sc2_tunes_mode(SC2_WITH_PRO, false);
+    CHECK(sc2_tune_welcome() == SC2_TUNE_THREE_NOTES);
+
+    uint8_t saved[SC2_TUNES_SAVED];
+    CHECK(!sc2_tunes_chosen(saved));
+    CHECK(choose(SC2_TUNE_ROCKET, 15, SC2_TUNE_GOOD_NIGHT, 2, 1000, saved) && !sc2_tunes_chosen(saved));
+    CHECK(!strcmp(sc2_tunes_text(), "tunes 3fa2"));
+    CHECK(!choose(SC2_TUNE_ROCKET, 15, SC2_TUNE_GOOD_NIGHT, 2, 2000, saved));  // the same: nothing to save
+    for (int restart = 0; restart < 2; restart++) {
+        sc2_tunes_mode(SC2_WITH_PAIR, false);
+        CHECK(sc2_tune_welcome() == SC2_TUNE_ROCKET && sc2_tune_goodbye() == SC2_TUNE_GOOD_NIGHT && sc2_tune_gain() == 0);
+        sc2_tunes_mode(SC2_WITH_PRO, false);
+        CHECK(sc2_tune_welcome() == SC2_TUNE_NONE);
+        sc2_tunes_mode(SC2_WITH_PAIR, true);  // vibration is off
+        CHECK(sc2_tune_welcome() == SC2_TUNE_NONE && sc2_tune_goodbye() == SC2_TUNE_NONE);
+        sc2_tunes_load(nothing);
+        sc2_tunes_load(saved);
+    }
+    // Whatever is in the flash, only a real tune can come out
+    for (unsigned v = 0; v < 0x10000; v++) {
+        uint8_t any[SC2_TUNES_SAVED] = { (uint8_t)v, (uint8_t)(v >> 8) };
+        sc2_tunes_load(any);
+        sc2_tunes_mode(v & 1 ? SC2_WITH_PAIR : SC2_WITH_PRO, false);
+        CHECK(sc2_tune_welcome() < SC2_TUNES && sc2_tune_goodbye() < SC2_TUNES && sc2_tune_gain() <= 0 && sc2_tune_gain() >= -12);
+    }
+}
+
+static void test_asked(void)
+{
+    uint8_t p[SC2_TONE_PAYLOAD_LEN];
+    sc2_tune_id_t id;
+    int8_t gain;
+    CHECK(!sc2_tune_probe_due(p) && !sc2_tune_probe_tune(&id, &gain));
+    static const uint8_t tone[6] = { 4, 3, 1, 8, 8, 2 };  // right, -6 dB, 0x188 Hz, 200 ms
+    for (uint8_t i = 0; i < 6; i++) set(i, tone[i]);
+    sc2_tune_probe(0xEB, 5000);
+    CHECK(sc2_tune_probe_due(p) && !memcmp(p, "\x04\xFA\x88\x01\xC8\x00\x00\x00\x00", 9));
+    sc2_tune_probe_sent();
+    sc2_tune_probe(0xEB, 5003);  // the host has asked twice
+    CHECK(!sc2_tune_probe_due(p));
+    set(0, SC2_TUNE_FATE);
+    set(1, 1);
+    sc2_tune_probe(0xEC, 6000);
+    CHECK(!sc2_tune_probe_due(p) && sc2_tune_probe_tune(&id, &gain) && id == SC2_TUNE_FATE && gain == -12);
+    CHECK(!sc2_tune_probe_tune(&id, &gain));
 }
 
 int main(void)
@@ -90,6 +155,7 @@ int main(void)
     test_tunes();
     test_blocked();
     test_choice();
+    test_asked();
     printf("sc2 tune: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

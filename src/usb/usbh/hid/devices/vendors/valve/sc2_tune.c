@@ -3,39 +3,106 @@
 
 #include "sc2_tune.h"
 #include <string.h>
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+#include <stdio.h>
+#endif
 
-#define LEFT  3
-#define RIGHT 4
-#define GAIN  (-6)
-#define BEGIN_MS 300
-#define LATE_MS  150  // a note that could not be sent for so long is left out with the rest
+#define L 3
+#define R 4
+#define LATE_MS 150  // a note that could not be sent for so long is left out with the rest
 
 typedef struct {
     uint16_t at_ms;
     uint8_t  motor;
     uint16_t hz, ms;
 } note_t;
+#define BOTH(at, hz, ms) { at, L, hz, ms }, { at, R, hz, ms }
 
-static const note_t pair_notes[] = {
-    { 0, LEFT, 392, 100 }, { 160, RIGHT, 523, 160 },
+enum { A3 = 220, C4 = 262, E3 = 165, EB4 = 311, E4 = 330, G4 = 392, A4 = 440, B4 = 494, C5 = 523, D5 = 587, E5 = 659, G5 = 784, C6 = 1047 };
+
+static const note_t two_notes[] = { { 0, L, G4, 100 }, { 160, R, C5, 160 } };
+static const note_t three_notes[] = { BOTH(0, C5, 80), BOTH(130, E5, 80), BOTH(260, G5, 160) };
+static const note_t rocket[] = {
+    { 0, L, C4, 100 }, { 110, R, E4, 100 }, { 220, L, G4, 100 }, { 330, R, C5, 100 }, { 440, L, E5, 100 }, { 550, R, G5, 100 },
+    BOTH(680, C6, 300),
 };
-static const note_t pro_notes[] = {
-    { 0, LEFT, 523, 80 },   { 0, RIGHT, 523, 80 },
-    { 130, LEFT, 659, 80 }, { 130, RIGHT, 659, 80 },
-    { 260, LEFT, 784, 160 }, { 260, RIGHT, 784, 160 },
+static const note_t korobeiniki[] = {
+    { 0, L, E5, 240 }, { 0, R, E3, 240 }, { 300, R, B4, 120 }, { 450, L, C5, 120 }, { 600, R, D5, 240 }, { 600, L, E3, 240 },
+    { 900, L, C5, 120 }, { 1050, R, B4, 120 }, { 1200, L, A3, 320 }, { 1200, R, A4, 320 },
 };
+static const note_t king[] = {
+    { 0, L, A4, 130 }, { 160, R, B4, 130 }, { 320, L, C5, 130 }, { 480, R, D5, 130 }, { 640, L, E5, 130 }, { 800, R, C5, 130 },
+    BOTH(960, E5, 300),
+};
+static const note_t cavalry[] = {
+    { 0, L, G4, 90 }, { 130, R, G4, 90 }, BOTH(260, G4, 180), { 520, L, G4, 90 }, { 650, R, G4, 90 }, BOTH(780, C5, 180),
+    BOTH(1040, D5, 180), BOTH(1300, E5, 300),
+};
+static const note_t robot[] = {
+    { 0, L, 200, 90 }, { 110, R, 900, 70 }, { 200, L, 300, 90 }, { 310, R, 700, 70 }, { 400, L, 450, 90 }, { 510, R, 1000, 70 },
+    BOTH(620, 1200, 60), BOTH(720, 1200, 60),
+};
+static const note_t heart[] = { BOTH(0, 90, 110), BOTH(160, 70, 130), BOTH(700, 90, 110), BOTH(860, 70, 130) };
+static const note_t fate[] = { BOTH(0, G4, 110), BOTH(150, G4, 110), BOTH(300, G4, 110), BOTH(450, EB4, 600) };
+static const note_t good_night[] = {
+    { 0, R, G5, 140 }, { 170, L, E5, 140 }, { 340, R, C5, 140 }, BOTH(510, G4, 400),
+};
+
+#define TUNE(notes) { notes, sizeof(notes) / sizeof(notes[0]) }
 static const struct {
     const note_t* notes;
     uint8_t count;
 } tunes[SC2_TUNES] = {
-    [SC2_TUNE_PAIR] = { pair_notes, sizeof(pair_notes) / sizeof(pair_notes[0]) },
-    [SC2_TUNE_PRO] = { pro_notes, sizeof(pro_notes) / sizeof(pro_notes[0]) },
+    [SC2_TUNE_TWO_NOTES] = TUNE(two_notes),     [SC2_TUNE_THREE_NOTES] = TUNE(three_notes),
+    [SC2_TUNE_ROCKET] = TUNE(rocket),           [SC2_TUNE_KOROBEINIKI] = TUNE(korobeiniki),
+    [SC2_TUNE_KING] = TUNE(king),               [SC2_TUNE_CAVALRY] = TUNE(cavalry),
+    [SC2_TUNE_ROBOT] = TUNE(robot),             [SC2_TUNE_HEART] = TUNE(heart),
+    [SC2_TUNE_FATE] = TUNE(fate),               [SC2_TUNE_GOOD_NIGHT] = TUNE(good_night),
 };
 
-static sc2_tune_id_t chosen;
+// ============================================================================
+// THE CHOICE
+// ============================================================================
 
-void sc2_tune_choose(sc2_tune_id_t id) { chosen = id; }
-sc2_tune_id_t sc2_tune_chosen(void) { return chosen; }
+// Saved in half bytes: the tune for each occasion and the strength. 0 = not chosen
+#define SAVED_NONE 15
+static const uint8_t at_first[SC2_OCCASIONS] = { SC2_TUNE_TWO_NOTES, SC2_TUNE_THREE_NOTES, SC2_TUNE_NONE };
+static const int8_t gains[] = { -6, -12, 0 };
+
+static uint8_t choice[SC2_OCCASIONS + 1];
+static sc2_occasion_t mode;
+static bool silent = true;  // until a mode has said what it is
+
+void sc2_tunes_load(const uint8_t saved[SC2_TUNES_SAVED])
+{
+    for (int i = 0; i <= SC2_OCCASIONS; i++) choice[i] = saved[i / 2] >> (i % 2 * 4) & 15;
+}
+
+void sc2_tunes_mode(sc2_occasion_t now, bool is_silent)
+{
+    mode = now;
+    silent = is_silent;
+}
+
+static sc2_tune_id_t tune_for(sc2_occasion_t occasion)
+{
+    uint8_t id = choice[occasion];
+    if (silent || id == SAVED_NONE) return SC2_TUNE_NONE;
+    return (sc2_tune_id_t)(id == 0 || id >= SC2_TUNES ? at_first[occasion] : id);
+}
+
+sc2_tune_id_t sc2_tune_welcome(void) { return tune_for(mode); }
+sc2_tune_id_t sc2_tune_goodbye(void) { return tune_for(SC2_WITH_GOODBYE); }
+
+int8_t sc2_tune_gain(void)
+{
+    uint8_t which = choice[SC2_OCCASIONS];
+    return gains[which < sizeof(gains) ? which : 0];
+}
+
+// ============================================================================
+// PLAYING
+// ============================================================================
 
 void sc2_tone_payload(uint8_t motor, int8_t gain, uint16_t hz, uint16_t ms, uint8_t p[SC2_TONE_PAYLOAD_LEN])
 {
@@ -48,19 +115,25 @@ void sc2_tone_payload(uint8_t motor, int8_t gain, uint16_t hz, uint16_t ms, uint
     p[5] = (uint8_t)(ms >> 8);
 }
 
-void sc2_tune_start(sc2_tune_t* t, sc2_tune_id_t id, uint32_t now_ms)
+uint32_t sc2_tune_length(sc2_tune_id_t id)
+{
+    if (id == SC2_TUNE_NONE || id >= SC2_TUNES) return 0;
+    const note_t* last = &tunes[id].notes[tunes[id].count - 1];
+    return (uint32_t)last->at_ms + last->ms;
+}
+
+void sc2_tune_start(sc2_tune_t* t, sc2_tune_id_t id, int8_t gain, uint32_t start_ms)
 {
     t->id = id < SC2_TUNES ? id : SC2_TUNE_NONE;
     t->next = 0;
-    t->start_ms = now_ms + BEGIN_MS;
+    t->gain = gain;
+    t->start_ms = start_ms;
 }
 
 bool sc2_tune_playing(const sc2_tune_t* t, uint32_t now_ms)
 {
-    if (t->id == SC2_TUNE_NONE) return false;
     int32_t at = (int32_t)(now_ms - t->start_ms);  // negative before the first note
-    const note_t* last = &tunes[t->id].notes[tunes[t->id].count - 1];
-    return at >= 0 && at < last->at_ms + last->ms;
+    return t->id != SC2_TUNE_NONE && at >= 0 && at < (int32_t)sc2_tune_length((sc2_tune_id_t)t->id);
 }
 
 bool sc2_tune_due(sc2_tune_t* t, uint32_t now_ms, uint8_t payload[SC2_TONE_PAYLOAD_LEN])
@@ -71,7 +144,7 @@ bool sc2_tune_due(sc2_tune_t* t, uint32_t now_ms, uint8_t payload[SC2_TONE_PAYLO
         const note_t* n = &tunes[t->id].notes[t->next];
         if (at < n->at_ms) return false;
         if (at - n->at_ms < LATE_MS) {
-            sc2_tone_payload(n->motor, GAIN, n->hz, n->ms, payload);
+            sc2_tone_payload(n->motor, t->gain, n->hz, n->ms, payload);
             return true;
         }
     } else if (sc2_tune_playing(t, now_ms)) {
@@ -87,27 +160,31 @@ void sc2_tune_sent(sc2_tune_t* t)
 }
 
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
-// A PC plays single tones with requests for strings. Hosts may ask for the same one twice, so
-// a request sets a value and does not count: 0xD8 + n chooses a field, 0xF0 + n fills it.
+// ============================================================================
+// A PC ASKS, with requests for strings
+// ============================================================================
+// Hosts may ask for the same string twice, so a request sets a value and does not count:
+// 0xD8 + n chooses a field, 0xF0 + n fills it. Then 0xEB plays a tone, 0xEC a tune, 0xED
+// takes the choice. 0xEF tells it. (0xEE belongs to Windows.)
 enum { MOTOR, QUIETER_2DB, HZ_256, HZ_16, HZ_1, LENGTH_100MS, FIELDS };
+enum { TUNE_ID, TUNE_LOUD };
 #define AGAIN_MS 100
-static uint8_t fields[FIELDS], field;
-static bool probe_waits;
-static uint32_t probe_ms;
+static uint8_t fields[FIELDS], field, wanted;
+static uint32_t wanted_ms;
 
 void sc2_tune_probe(uint8_t index, uint32_t now_ms)
 {
     if (index >= 0xD8 && index < 0xD8 + FIELDS) field = index - 0xD8;
     if (index >= 0xF0) fields[field] = index - 0xF0;
-    if (index == 0xEB && now_ms - probe_ms >= AGAIN_MS) {
-        probe_waits = true;
-        probe_ms = now_ms;
+    if (index >= 0xEB && index <= 0xED && now_ms - wanted_ms >= AGAIN_MS) {
+        wanted = index;
+        wanted_ms = now_ms;
     }
 }
 
 bool sc2_tune_probe_due(uint8_t payload[SC2_TONE_PAYLOAD_LEN])
 {
-    if (!probe_waits) return false;
+    if (wanted != 0xEB) return false;
     uint16_t hz = (uint16_t)(fields[HZ_256] << 8 | fields[HZ_16] << 4 | fields[HZ_1]);
     if (fields[LENGTH_100MS]) sc2_tone_payload(fields[MOTOR], (int8_t)(-2 * fields[QUIETER_2DB]), hz, (uint16_t)(100 * fields[LENGTH_100MS]), payload);
     else sc2_tone_payload(fields[MOTOR], -128, 0, 0x8000, payload);  // how SteamHapticsSinger ends a note
@@ -116,6 +193,33 @@ bool sc2_tune_probe_due(uint8_t payload[SC2_TONE_PAYLOAD_LEN])
 
 void sc2_tune_probe_sent(void)
 {
-    probe_waits = false;
+    wanted = 0;
+}
+
+bool sc2_tune_probe_tune(sc2_tune_id_t* id, int8_t* gain)
+{
+    if (wanted != 0xEC) return false;
+    wanted = 0;
+    *id = (sc2_tune_id_t)fields[TUNE_ID];
+    *gain = gains[fields[TUNE_LOUD] < sizeof(gains) ? fields[TUNE_LOUD] : 0];
+    return true;
+}
+
+bool sc2_tunes_chosen(uint8_t saved[SC2_TUNES_SAVED])
+{
+    if (wanted != 0xED) return false;
+    wanted = 0;
+    if (!memcmp(choice, fields, sizeof(choice))) return false;
+    memcpy(choice, fields, sizeof(choice));
+    memset(saved, 0, SC2_TUNES_SAVED);
+    for (int i = 0; i <= SC2_OCCASIONS; i++) saved[i / 2] |= (uint8_t)(choice[i] << (i % 2 * 4));
+    return true;
+}
+
+const char* sc2_tunes_text(void)
+{
+    static char text[20];
+    snprintf(text, sizeof(text), "tunes %x%x%x%x", choice[0] & 15, choice[1] & 15, choice[2] & 15, choice[3] & 15);
+    return text;
 }
 #endif

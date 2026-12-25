@@ -2103,6 +2103,13 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_JOYCON2);
 #ifdef CONFIG_SC2_TUNES
     sc2_tune_probe(index, platform_time_ms());
+    if (index == 0xEF) {
+        static uint16_t text[24];
+        uint16_t count = 0;
+        for (const char* c = sc2_tunes_text(); *c && count < 23; c++) text[++count] = (uint8_t)*c;
+        text[0] = (uint16_t)(TUSB_DESC_STRING << 8 | (2 * count + 2));
+        return text;
+    }
 #endif
     if (index == 0xE9) while (true) {}  // hangs: does the board come back?
     if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?

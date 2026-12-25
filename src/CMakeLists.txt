@@ -1465,7 +1465,7 @@ joypad_add_btstack(joypad_usb_rp2350usba)
 # Core 1 reads the native USB wire to be a hub with two devices. It must never use the flash:
 # core 0 writes settings there without asking (CONFIG_NO_FLASH_LOCKOUT).
 option(JOYCON2_PAIR_SWAP "Also a Pro Controller: L4 with Capture changes between the two" OFF)
-option(JOYCON2_PAIR_TUNES "The Steam Controller plays a short tune when it comes, another one in each mode" OFF)
+option(JOYCON2_PAIR_TUNES "The Steam Controller plays a short tune when it comes, another one in each mode, and before it is switched off" OFF)
 option(JOYCON2_PAIR_TRIAL "Counters and a way back to the bootloader for tests at a PC" OFF)
 option(JOYCON2_PAIR_DIARY "Notes in the flash about what a console does, to be read at a PC" OFF)
 option(JOYCON2_PAIR_TRACE "With JOYCON2_PAIR_TRIAL: also the last steps of core 1" OFF)

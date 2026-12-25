@@ -17,6 +17,41 @@ static int failed, checks;
 #define BOTH  (Y | STEAM)
 #define A     0x00000001u
 
+// As the driver does it, with nothing to play before
+static bool due(sc2_off_t* off, uint32_t now)
+{
+    sc2_off_decides(off, now, 0);
+    return sc2_off_due(off, now);
+}
+
+// A tune is played before the command. Hands let go when they hear it
+static void test_goodbye(uint32_t start)
+{
+    for (int again = 0; again < 2; again++) {
+        sc2_off_t off = { 0 };
+        uint32_t now = start, decided = 0, commands = 0;
+        for (uint32_t ms = 0; ms < 3000; ms += 4, now += 4) {
+            bool held = ms < SC2_OFF_HOLD_MS + 40 || (again && ms > 900 && ms < 1100);
+            CHECK(sc2_off_buttons(&off, held ? BOTH : 0, now) == 0);
+            if (sc2_off_decides(&off, now, 1000)) {
+                CHECK(!decided && ms == SC2_OFF_HOLD_MS);
+                decided = ms;
+            }
+            CHECK(!sc2_off_quiet(&off, now) || commands);  // the notes have to get through
+            if (!sc2_off_due(&off, now)) continue;
+            if (!commands++) CHECK(ms == decided + 1000);
+            sc2_off_sent(&off, now);
+        }
+        CHECK(decided && commands > 5);
+    }
+    // It falls silent during the tune and comes back later: it was not meant for that time
+    sc2_off_t off = { 0 };
+    for (uint32_t ms = 0; ms <= SC2_OFF_HOLD_MS; ms += 4) sc2_off_buttons(&off, BOTH, start + ms);
+    CHECK(sc2_off_decides(&off, start + SC2_OFF_HOLD_MS, 1000));
+    for (uint32_t ms = 1500; ms < 5000; ms += 50) CHECK(!sc2_off_due(&off, start + ms));
+    CHECK(sc2_off_buttons(&off, 0, start + 5000) == 0 && !due(&off, start + 5000) && !due(&off, start + 5090));
+}
+
 static void test_off(uint32_t start)
 {
     // Bits as in SDL's TritonButtons: Y is bit 3 of byte 2, Steam bit 0 of byte 4
@@ -30,43 +65,43 @@ static void test_off(uint32_t start)
         // One of them alone is an ordinary button, however long it is held
         for (int i = 0; i < 6000; i += 4, now += 4) {
             CHECK(sc2_off_buttons(&off, first | A, now) == (first | A));
-            CHECK(!sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+            CHECK(!due(&off, now) && !sc2_off_quiet(&off, now));
         }
         // Both: hidden at once, the command after half a second, others stay visible
         uint32_t since = now;
         for (; now - since < SC2_OFF_HOLD_MS; now++) {
-            CHECK(sc2_off_buttons(&off, BOTH | A, now) == A && !sc2_off_due(&off, now));
+            CHECK(sc2_off_buttons(&off, BOTH | A, now) == A && !due(&off, now));
         }
         for (int i = 0; i < 50; i++, now++) {  // wanted until it is on its way
-            CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+            CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && due(&off, now) && !sc2_off_quiet(&off, now));
         }
         sc2_off_sent(&off, now);
         // Again and again while it talks, also after both have been let go
         uint32_t commands = 1, last = now;
         for (uint32_t sent = now; now - sent < SC2_OFF_QUIET_MS; now++) {
             CHECK(sc2_off_buttons(&off, now - sent < 40 ? BOTH : 0, now) == 0 && sc2_off_quiet(&off, now));
-            CHECK(sc2_off_due(&off, now) == (now - last >= SC2_OFF_AGAIN_MS));
-            if (!sc2_off_due(&off, now)) continue;
+            CHECK(due(&off, now) == (now - last >= SC2_OFF_AGAIN_MS));
+            if (!due(&off, now)) continue;
             sc2_off_sent(&off, last = now);
             commands++;
         }
         CHECK(commands == SC2_OFF_QUIET_MS / SC2_OFF_AGAIN_MS);
         // It did not listen: everything goes on
         for (int i = 0; i < 9000; i += 4, now += 4) {
-            CHECK(sc2_off_buttons(&off, first, now) == first && !sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+            CHECK(sc2_off_buttons(&off, first, now) == first && !due(&off, now) && !sc2_off_quiet(&off, now));
         }
         // Held once more: one more try
         since = now;
-        CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && !sc2_off_due(&off, now));
-        while (now - since < SC2_OFF_HOLD_MS) CHECK(!sc2_off_due(&off, now) && sc2_off_buttons(&off, BOTH, ++now) == 0);
-        CHECK(sc2_off_due(&off, now));
+        CHECK(sc2_off_buttons(&off, BOTH, now) == 0 && !due(&off, now));
+        while (now - since < SC2_OFF_HOLD_MS) CHECK(!due(&off, now) && sc2_off_buttons(&off, BOTH, ++now) == 0);
+        CHECK(due(&off, now));
         sc2_off_sent(&off, now);
 
         // Now it listens: silent, so nothing more is sent, and it can be switched on at once
-        for (int i = 1; i < 9000; i++) CHECK(!sc2_off_due(&off, now + i));
+        for (int i = 1; i < 9000; i++) CHECK(!due(&off, now + i));
         now += SC2_OFF_GONE_MS;
         for (int i = 0; i < 4000; i += 4, now += 4) {
-            CHECK(sc2_off_buttons(&off, STEAM, now) == STEAM && !sc2_off_due(&off, now) && !sc2_off_quiet(&off, now));
+            CHECK(sc2_off_buttons(&off, STEAM, now) == STEAM && !due(&off, now) && !sc2_off_quiet(&off, now));
         }
     }
 
@@ -74,18 +109,18 @@ static void test_off(uint32_t start)
     sc2_off_t off = { 0 };
     CHECK(sc2_off_buttons(&off, BOTH, start) == 0);
     CHECK(sc2_off_buttons(&off, STEAM, start + SC2_OFF_HOLD_MS - 1) == 0);
-    CHECK(!sc2_off_due(&off, start + 5000) && sc2_off_buttons(&off, STEAM, start + 5000) == 0);
+    CHECK(!due(&off, start + 5000) && sc2_off_buttons(&off, STEAM, start + 5000) == 0);
     for (uint32_t t = 5001; t < 5001 + SC2_OFF_HOLD_MS; t++) {
-        CHECK(sc2_off_buttons(&off, STEAM | Y, start + t) == 0 && !sc2_off_due(&off, start + t));
+        CHECK(sc2_off_buttons(&off, STEAM | Y, start + t) == 0 && !due(&off, start + t));
     }
     CHECK(sc2_off_buttons(&off, Y, start + 5502) == 0 && sc2_off_buttons(&off, Y | STEAM, start + 5503) == 0);
     CHECK(sc2_off_buttons(&off, 0, start + 5504) == 0 && sc2_off_buttons(&off, Y, start + 5505) == Y);
 
     // The controller falls silent while both are held: no command may wait for it to come back
     off = (sc2_off_t){ 0 };
-    for (uint32_t t = 0; t < 300; t += 4) CHECK(sc2_off_buttons(&off, BOTH, start + t) == 0 && !sc2_off_due(&off, start + t));
-    for (uint32_t t = SC2_OFF_HOLD_MS; t < 9000; t++) CHECK(!sc2_off_due(&off, start + t));
-    CHECK(sc2_off_buttons(&off, 0, start + 9000) == 0 && !sc2_off_due(&off, start + 9000));
+    for (uint32_t t = 0; t < 300; t += 4) CHECK(sc2_off_buttons(&off, BOTH, start + t) == 0 && !due(&off, start + t));
+    for (uint32_t t = SC2_OFF_HOLD_MS; t < 9000; t++) CHECK(!due(&off, start + t));
+    CHECK(sc2_off_buttons(&off, 0, start + 9000) == 0 && !due(&off, start + 9000));
 
     // 01 9F 04 "off!", filled up to 64 bytes
     uint8_t report[SC2_FEATURE_LEN], expected[64] = { 0x01, 0x9F, 0x04, 0x6F, 0x66, 0x66, 0x21 };
@@ -97,6 +132,8 @@ static void test_off(uint32_t start)
 int main(void)
 {
     test_off(0);
+    test_goodbye(0);
+    test_goodbye(UINT32_MAX - 1200);
     test_off(UINT32_MAX - 7000);  // the clock starts again from zero after 49 days
     static const struct { uint8_t report[2]; uint16_t len; bool gone; } cases[] = {
         { { 0x79, 1 }, 2, true },   { { 0x46, 1 }, 2, true },

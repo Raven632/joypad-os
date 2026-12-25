@@ -245,7 +245,7 @@ static void switch_pro_mode_task(void)
     use_buttons(back.before);  // time passes, too
     wake_host();
 #ifdef CONFIG_SC2_TUNES
-    sc2_tune_choose(IS_OFF(SWITCH_OFF_RUMBLE) ? SC2_TUNE_NONE : SC2_TUNE_PRO);
+    sc2_tunes_mode(SC2_WITH_PRO, IS_OFF(SWITCH_OFF_RUMBLE));
 #endif
 
     bool mounted = tud_mounted();

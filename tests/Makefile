@@ -32,6 +32,7 @@ $(BUILD)/test_hub_wake: test_hub.c $(HUB)/hub_usb.c $(HUB)/hub_wire.c
 $(BUILD)/test_hub_wake: CFLAGS += -DHUB_CAN_WAKE=0x20
 $(BUILD)/test_steam_controller_2: test_steam_controller_2.c
 $(BUILD)/test_sc2_tune: test_sc2_tune.c $(SRC)/usb/usbh/hid/devices/vendors/valve/sc2_tune.c
+$(BUILD)/test_sc2_tune: CFLAGS += -DCONFIG_JOYCON2_PAIR_DIARY
 
 $(BUILD)/%:
 	@mkdir -p $(BUILD)

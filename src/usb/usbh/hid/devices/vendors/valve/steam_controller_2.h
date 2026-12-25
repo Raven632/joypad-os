@@ -77,8 +77,9 @@ static inline void sc2_rumble_payload(uint8_t left, uint8_t right, uint8_t p[SC2
 
 typedef struct {
     bool     held;       // both, since since_ms
+    bool     decided;    // held for long enough: the command follows at command_ms
     bool     sent;       // the command: first at sent_ms, last at again_ms
-    uint32_t since_ms;
+    uint32_t since_ms, command_ms;
     uint32_t sent_ms, again_ms;
     uint32_t seen_ms;    // the last state report
     uint32_t hidden;     // of the two, from the host, each until it is let go
@@ -88,7 +89,7 @@ typedef struct {
 static inline uint32_t sc2_off_buttons(sc2_off_t* off, uint32_t bits, uint32_t now_ms)
 {
     bool both = (bits & SC2_OFF_BUTTONS) == SC2_OFF_BUTTONS;
-    if (off->sent && now_ms - off->seen_ms >= SC2_OFF_GONE_MS) *off = (sc2_off_t){ 0 };  // it is on again
+    if ((off->sent || off->decided) && now_ms - off->seen_ms >= SC2_OFF_GONE_MS) *off = (sc2_off_t){ 0 };  // it is on again
     off->seen_ms = now_ms;
     if (both && !off->held) {
         off->since_ms = now_ms;
@@ -100,11 +101,22 @@ static inline uint32_t sc2_off_buttons(sc2_off_t* off, uint32_t bits, uint32_t n
     return bits & ~off->hidden;
 }
 
+// Whether both have just been held for long enough. Says so once. The command waits for so
+// long, to play something before. From now on it does not matter whether they are let go.
+static inline bool sc2_off_decides(sc2_off_t* off, uint32_t now_ms, uint32_t wait_ms)
+{
+    if (off->decided || off->sent || !off->held || now_ms - off->since_ms < SC2_OFF_HOLD_MS) return false;
+    if (now_ms - off->seen_ms >= SC2_OFF_AGAIN_MS) return false;  // nobody listens
+    off->decided = true;
+    off->command_ms = now_ms + wait_ms;
+    return true;
+}
+
 // Whether the command has to go out now: call sc2_off_sent() when it is on its way
 static inline bool sc2_off_due(const sc2_off_t* off, uint32_t now_ms)
 {
-    if (now_ms - off->seen_ms >= SC2_OFF_AGAIN_MS) return false;  // nobody listens
-    if (!off->sent) return off->held && now_ms - off->since_ms >= SC2_OFF_HOLD_MS;
+    if (now_ms - off->seen_ms >= SC2_OFF_AGAIN_MS) return false;
+    if (!off->sent) return off->decided && (int32_t)(now_ms - off->command_ms) >= 0;
     return now_ms - off->sent_ms < SC2_OFF_QUIET_MS && now_ms - off->again_ms >= SC2_OFF_AGAIN_MS;
 }
 
@@ -112,6 +124,7 @@ static inline void sc2_off_sent(sc2_off_t* off, uint32_t now_ms)
 {
     if (!off->sent) off->sent_ms = now_ms;
     off->sent = true;
+    off->decided = false;
     off->again_ms = now_ms;
 }
 

@@ -384,7 +384,7 @@ static void pair_task(void)
     update_light();
     restart_if_failed();
 #ifdef CONFIG_SC2_TUNES
-    sc2_tune_choose(back.off & SWITCH_OFF_RUMBLE ? SC2_TUNE_NONE : SC2_TUNE_PAIR);
+    sc2_tunes_mode(SC2_WITH_PAIR, back.off & SWITCH_OFF_RUMBLE);
 #endif
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     hub_diary_task(host_active());
@@ -446,6 +446,7 @@ static const char* text_of(uint8_t slot, uint8_t index)
     if (index == 0xE7) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
 #ifdef CONFIG_SC2_TUNES
     sc2_tune_probe(index, platform_time_ms());
+    if (index == 0xEF) return sc2_tunes_text();
 #endif
     if (index == 0xE9) while (true) {}  // hangs: does the board come back?
     if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?
