@@ -23,6 +23,15 @@
 
 ---
 
+> **This is a fork.** It lets Valve's Steam Controller (2026) play a Nintendo Switch 2 wirelessly, as a
+> pair of Joy-Con 2 with gyro, vibration and mouse, or as a Pro Controller.
+> **[What works, controls, building](docs/adapters/steam-controller-switch2.md)**
+>
+> The official firmware is at [joypad-ai/joypad-os](https://github.com/joypad-ai/joypad-os).
+> Please report problems with this fork here and not there.
+
+---
+
 ## What is Joypad OS?
 
 Joypad OS is firmware that runs on small microcontroller boards (RP2040, ESP32-S3, nRF52840) — the kind you'd find inside a controller or adapter, not on a PC. You flash it onto a chip and it handles everything: reading controllers, translating protocols, routing inputs to outputs, and managing button remapping.

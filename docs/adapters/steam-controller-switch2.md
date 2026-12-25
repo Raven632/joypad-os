@@ -1,0 +1,99 @@
+# Steam Controller (2026) on a Nintendo Switch 2
+
+Plays a Nintendo Switch 2 with Valve's Steam Controller of 2026, wirelessly: the controller's own
+Puck goes into the USB-A port of a [Waveshare RP2350-USB-A](https://www.waveshare.com/wiki/RP2350-USB-A),
+and the board goes into the dock. The console sees a pair of Joy-Con 2 in a charging grip, or a
+Switch Pro Controller.
+
+This is an experiment by hobbyists. It has nothing to do with Valve or Nintendo.
+
+## What works
+
+| | Pair of Joy-Con 2 | Pro Controller |
+|---|---|---|
+| Buttons and sticks | on a Switch 2 | on a Switch 2 |
+| Gyro and vibration | on a Switch 2 | on a Switch 2 |
+| Right trackpad | mouse, on a Switch 2 | turns the camera |
+| Left trackpad | steps through menus | steps through menus |
+| Changing between the two (`JOYCON2_PAIR_SWAP`) | not tried on hardware yet | not tried on hardware yet |
+| Back buttons that repeat another one | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
+| Switching gyro, vibration or trackpad off | at a PC, on a Switch 2 not yet | not tried on hardware yet |
+| Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
+| Waking the console | not known yet | does not work on a Switch 2 |
+
+Real controllers wake a Switch 2 over Bluetooth, and this board has no radio. The firmware tries it
+over USB, which may turn out to be impossible.
+
+## Controls
+
+Buttons go by their place: the lower one of the four is A on the Steam Controller and B on the
+console. The "..." button is Capture, the Steam button is Home, a click of the right trackpad is R.
+
+| Hold | and press | |
+|---|---|---|
+| L4 | "..." | changes between the pair and the Pro Controller. The board restarts and remembers it |
+| R4 | "..." | gyro off and on |
+| L5 | "..." | vibration off and on |
+| R5 | "..." | right trackpad off and on |
+| any back button | "..." for a second | one buzz: the next button pressed is what the back button repeats from now on |
+| Steam | Y for half a second | switches the controller off. The Steam button switches it on again |
+
+One buzz means off, two mean on.
+
+Without `JOYCON2_PAIR_SWAP` L4 does nothing here. The ordinary firmware of the board
+(`joypad_usb_rp2350usba`) has the Pro Controller and a single right Joy-Con 2, and all four back
+buttons change between them.
+
+## The light
+
+| Pair of Joy-Con 2 | |
+|---|---|
+| cyan | the console has not talked to the board yet |
+| orange | one half is connected |
+| blue | both are connected |
+| green | the mouse is in use |
+| white | the console sleeps |
+| white, blinking | trying to wake it |
+| red | it did not wake up. If it stays red, the firmware has failed |
+
+As a Pro Controller the board is magenta.
+
+## Building
+
+```bash
+git submodule update --init --recursive
+cmake -S src -B build -DFAMILY=rp2350 -DPICO_BOARD=waveshare_rp2350_usb_a -DJOYCON2_PAIR_SWAP=ON
+cmake --build build --target joypad_usb_rp2350usba_pair
+```
+
+Hold BOOT, press RESET, let go of BOOT, and copy `build/joypad_usb_rp2350usba_pair.uf2` to the drive
+that appears.
+
+| Option | |
+|---|---|
+| `JOYCON2_PAIR_SWAP` | a Pro Controller in the same firmware |
+| `JOYCON2_PAIR_DIARY` | notes in the flash about what a console does, to be read at a PC. For developers |
+| `JOYCON2_PAIR_TRIAL` | counters, and back to the bootloader after 20 seconds without a host. For developers |
+
+The tests run on a PC: `make -C tests`.
+
+## How it works
+
+The RP2350 has one USB device controller, and it answers for one address. Core 1 listens to the wire,
+sees which address a token is for, and gives the controller the buffers of that device before the
+token ends. That makes a hub with two controllers behind it. Core 0 runs the USB host for the Puck
+and everything else.
+
+- `src/usb/usbd/hub/` is the hub, `src/usb/usbd/joycon2/` the Joy-Con 2, `src/usb/usbd/switch_pro/`
+  the Pro Controller
+- `src/usb/usbh/hid/devices/vendors/valve/` reads the Steam Controller
+- `tests/` has PC tests for all of it
+
+## Thanks
+
+- [Joypad OS](https://github.com/joypad-ai/joypad-os), on which all of this is built
+- [switch-pico](https://github.com/jyapayne/switch-pico) for the idea of several devices on one USB controller
+- [GP2040-CE](https://github.com/OpenStickCommunity/GP2040-CE) for descriptors and replies that consoles accept
+- libjoycon2 for the mouse and the motion data
+- [switch2_controller_research](https://github.com/ndeadly/switch2_controller_research) for the protocol of the Switch 2
+- [SDL](https://github.com/libsdl-org/SDL) for the protocol of the Steam Controller
