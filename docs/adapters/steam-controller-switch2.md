@@ -7,6 +7,9 @@ Switch Pro Controller.
 
 This is an experiment by hobbyists. It has nothing to do with Valve or Nintendo.
 
+The ready firmware, a short guide and the place for questions:
+[steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2).
+
 ## What works
 
 | | Pair of Joy-Con 2 | Pro Controller |

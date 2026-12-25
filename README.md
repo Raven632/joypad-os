@@ -25,10 +25,10 @@
 
 > **This is a fork.** It lets Valve's Steam Controller (2026) play a Nintendo Switch 2 wirelessly, as a
 > pair of Joy-Con 2 with gyro, vibration and mouse, or as a Pro Controller.
-> **[What works, controls, building](docs/adapters/steam-controller-switch2.md)**
+> **[Ready firmware and a short guide](https://github.com/Raven632/steam-controller-switch2)**, also the
+> place to report problems with this fork. **[What works, controls, building](docs/adapters/steam-controller-switch2.md)**
 >
 > The official firmware is at [joypad-ai/joypad-os](https://github.com/joypad-ai/joypad-os).
-> Please report problems with this fork here and not there.
 
 ---
 
