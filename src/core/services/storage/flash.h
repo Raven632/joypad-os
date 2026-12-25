@@ -140,7 +140,7 @@ typedef struct {
     // Reserved for future global settings (4 bytes, all in use by the Amiga app)
     union {
         uint8_t reserved[4];
-        uint8_t tunes[2];  // CONFIG_SC2_TUNES, never in one firmware with the Amiga app: see sc2_tune.h
+        uint8_t tunes[3];  // CONFIG_SC2_TUNES, never in one firmware with the Amiga app: see sc2_tune.h
     };
 
     // Switch Pro and Joy-Con 2 modes: what the back buttons repeat, packed by

@@ -242,6 +242,18 @@ const char* sc2_battery_text(void) {
 }
 #endif
 
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+static struct { uint32_t reports, ms; int16_t accel[3], gyro[3]; } state_seen;
+
+const char* sc2_state_text(void) {
+    static char text[64];
+    snprintf(text, sizeof(text), "state %lu %lu %d %d %d %d %d %d", (unsigned long)state_seen.reports,
+             (unsigned long)(platform_time_ms() - state_seen.ms), state_seen.accel[0], state_seen.accel[1], state_seen.accel[2],
+             state_seen.gyro[0], state_seen.gyro[1], state_seen.gyro[2]);
+    return text;
+}
+#endif
+
 // Sends the notes that are due. Returns whether the motors belong to the tune.
 static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
     sc2_tune_t* t = &tune[dev_addr][instance];
@@ -262,9 +274,13 @@ static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
     if (settings && sc2_tunes_chosen(settings->tunes)) flash_save(settings);
 #endif
     sc2_battery_t* b = &battery[dev_addr][instance];
-    if (has_input[dev_addr][instance] && t->id == SC2_TUNE_NONE && !sc2_tune_silent() && sc2_battery_due(b)) {
-        sc2_battery_told(b);
-        sc2_tune_start(t, SC2_TUNE_BATTERY, sc2_tune_gain(), now + BATTERY_BEGIN_MS);
+    if (has_input[dev_addr][instance] && t->id == SC2_TUNE_NONE) {
+        if (sc2_tune_called(now)) {
+            sc2_tune_start(t, sc2_tune_search(), 0, now + sc2_tune_rest(t, now));  // as loud as it can
+        } else if (!sc2_tune_silent() && sc2_battery_due(b)) {
+            sc2_battery_told(b);
+            sc2_tune_start(t, SC2_TUNE_BATTERY, sc2_tune_gain(), now + BATTERY_BEGIN_MS);
+        }
     }
     if (sc2_tune_due(t, now, payload) &&
         sc2_send_output(dev_addr, instance, SC2_TONE_REPORT_ID, payload, sizeof(payload))) sc2_tune_sent(t);
@@ -476,6 +492,12 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
               .clicked = sc2_button_bits(report) & SC2_RIGHT_PAD_CLICK },
         },
     };
+#if defined(CONFIG_SC2_TUNES) && defined(CONFIG_JOYCON2_PAIR_DIARY)
+    state_seen.reports++;
+    state_seen.ms = platform_time_ms();
+    memcpy(state_seen.accel, event.accel, sizeof(state_seen.accel));
+    memcpy(state_seen.gyro, event.gyro, sizeof(state_seen.gyro));
+#endif
     if (!has_input[dev_addr][instance]) sc2_forget_lizard(dev_addr);
     router_submit_input(&event);
     if (!has_input[dev_addr][instance]) {

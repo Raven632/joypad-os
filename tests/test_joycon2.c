@@ -468,6 +468,13 @@ static void test_pair(void)
     uint8_t play[12] = { 0x0A, 0x91, 0, 0x02, 0, 4, 0, 0, 0x03 };
     CHECK(joycon2_command(&half[0], play, 12, reply) == 12 && reply[8] == 3);
     CHECK(joycon2_rumble_now(&half[0].rumble, 1000) > 0);
+    // The search for a controller, as the console sends it over USB (0x00) and Bluetooth (0x01)
+    for (int transport = 0; transport < 2; transport++) {
+        uint8_t find[] = { 0x0A, 0x91, (uint8_t)transport, 0x02, 0x00, 0x04, 0x00, 0x00, JOYCON2_SAMPLE_FIND, 0x00, 0x00, 0x00 };
+        CHECK(!joycon2_rumble_searched(&half[0].rumble) && !joycon2_rumble_searched(&half[1].rumble));
+        CHECK((joycon2_command(&half[1], find, sizeof(find), reply) == 12) == (transport == 0));
+        CHECK(joycon2_rumble_searched(&half[1].rumble) == (transport == 0) && !joycon2_rumble_searched(&half[0].rumble));
+    }
     play[3] = 0x08;  // meaning unknown: received, not played
     joycon2_connect(&half[0]);
     CHECK(joycon2_command(&half[0], play, 12, reply) == 8 && joycon2_rumble_now(&half[0].rumble, 1000) == 0);

@@ -120,10 +120,10 @@ static void set(uint8_t field, uint8_t value)
     for (int twice = 0; twice < 2; twice++) sc2_tune_probe(0xF0 + value, 0);
 }
 
-static bool choose(uint8_t pair, uint8_t pro, uint8_t goodbye, uint8_t loud, uint32_t now, uint8_t saved[SC2_TUNES_SAVED])
+static bool choose(uint8_t pair, uint8_t pro, uint8_t goodbye, uint8_t loud, uint8_t search, uint32_t now, uint8_t saved[SC2_TUNES_SAVED])
 {
-    uint8_t v[4] = { pair, pro, goodbye, loud };
-    for (uint8_t i = 0; i < 4; i++) set(i, v[i]);
+    uint8_t v[SC2_CHOICES] = { pair, pro, goodbye, loud, search };
+    for (uint8_t i = 0; i < SC2_CHOICES; i++) set(i, v[i]);
     sc2_tune_probe(0xED, now);
     sc2_tune_probe(0xED, now + 2);
     return sc2_tunes_chosen(saved);
@@ -137,13 +137,13 @@ static void test_choice(void)
     sc2_tunes_mode(SC2_WITH_PAIR, false);
     CHECK(sc2_tune_welcome() == SC2_TUNE_TWO_NOTES && sc2_tune_goodbye() == SC2_TUNE_NONE && sc2_tune_gain() == -6);
     sc2_tunes_mode(SC2_WITH_PRO, false);
-    CHECK(sc2_tune_welcome() == SC2_TUNE_THREE_NOTES);
+    CHECK(sc2_tune_welcome() == SC2_TUNE_THREE_NOTES && sc2_tune_search() == SC2_TUNE_DOORBELL);
 
     uint8_t saved[SC2_TUNES_SAVED];
     CHECK(!sc2_tunes_chosen(saved));
-    CHECK(choose(SC2_TUNE_ROCKET, 15, SC2_TUNE_GOOD_NIGHT, 2, 1000, saved) && !sc2_tunes_chosen(saved));
-    CHECK(!strcmp(sc2_tunes_text(), "tunes 3fa2"));
-    CHECK(!choose(SC2_TUNE_ROCKET, 15, SC2_TUNE_GOOD_NIGHT, 2, 2000, saved));  // the same: nothing to save
+    CHECK(choose(SC2_TUNE_ROCKET, 15, SC2_TUNE_GOOD_NIGHT, 2, SC2_TUNE_CUCKOO, 1000, saved) && !sc2_tunes_chosen(saved));
+    CHECK(!strcmp(sc2_tunes_text(), "tunes 3fa2d"));
+    CHECK(!choose(SC2_TUNE_ROCKET, 15, SC2_TUNE_GOOD_NIGHT, 2, SC2_TUNE_CUCKOO, 2000, saved));  // the same: nothing to save
     for (int restart = 0; restart < 2; restart++) {
         sc2_tunes_mode(SC2_WITH_PAIR, false);
         CHECK(sc2_tune_welcome() == SC2_TUNE_ROCKET && sc2_tune_goodbye() == SC2_TUNE_GOOD_NIGHT && sc2_tune_gain() == 0);
@@ -151,15 +151,37 @@ static void test_choice(void)
         CHECK(sc2_tune_welcome() == SC2_TUNE_NONE);
         sc2_tunes_mode(SC2_WITH_PAIR, true);  // vibration is off
         CHECK(sc2_tune_welcome() == SC2_TUNE_NONE && sc2_tune_goodbye() == SC2_TUNE_NONE);
+        CHECK(sc2_tune_search() == SC2_TUNE_CUCKOO);  // it has been asked for
         sc2_tunes_load(nothing);
         sc2_tunes_load(saved);
     }
+    // Saved by the version before, without the search
+    static const uint8_t old[SC2_TUNES_SAVED] = { 0x36, 0x2A };
+    sc2_tunes_load(old);
+    CHECK(!strcmp(sc2_tunes_text(), "tunes 63a20") && sc2_tune_search() == SC2_TUNE_DOORBELL);
+    CHECK(choose(1, 2, 3, 0, 15, 3000, saved) && sc2_tune_search() == SC2_TUNE_NONE);
     // Whatever is in the flash, only a real tune can come out
     for (unsigned v = 0; v < 0x10000; v++) {
-        uint8_t any[SC2_TUNES_SAVED] = { (uint8_t)v, (uint8_t)(v >> 8) };
+        uint8_t any[SC2_TUNES_SAVED] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v * 7) };
         sc2_tunes_load(any);
         sc2_tunes_mode(v & 1 ? SC2_WITH_PAIR : SC2_WITH_PRO, false);
-        CHECK(sc2_tune_welcome() < SC2_TUNES && sc2_tune_goodbye() < SC2_TUNES && sc2_tune_gain() <= 0 && sc2_tune_gain() >= -12);
+        CHECK(sc2_tune_welcome() < SC2_TUNES && sc2_tune_goodbye() < SC2_TUNES && sc2_tune_search() < SC2_TUNES && sc2_tune_gain() <= 0 && sc2_tune_gain() >= -12);
+    }
+}
+
+static void test_call(void)
+{
+    static const uint32_t starts[] = { 0, 5000, 0xFFFFFF00u };
+    CHECK(!sc2_tune_called(0) && !sc2_tune_called(5000));
+    sc2_tunes_mode(SC2_WITH_PAIR, true);  // vibration is off
+    for (unsigned i = 0; i < 3; i++) {
+        sc2_tune_call(starts[i]);
+        CHECK(sc2_tune_called(starts[i]) && !sc2_tune_called(starts[i]));
+        sc2_tune_call(starts[i]);
+        sc2_tune_call(starts[i] + 5);  // the console asks again and again
+        CHECK(sc2_tune_called(starts[i] + 2000) && !sc2_tune_called(starts[i] + 2001));
+        sc2_tune_call(starts[i]);      // the controller comes much later
+        CHECK(!sc2_tune_called(starts[i] + 3000) && !sc2_tune_called(starts[i] + 10));
     }
 }
 
@@ -196,6 +218,7 @@ int main(void)
     test_blocked();
     test_interrupted();
     test_choice();
+    test_call();
     test_asked();
     printf("sc2 tune: %d checks, %d failed\n", checks, failures);
     return failures != 0;

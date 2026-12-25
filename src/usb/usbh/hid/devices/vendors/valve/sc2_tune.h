@@ -32,6 +32,9 @@ typedef enum {
     SC2_TUNE_FATE,         // Beethoven, Fifth Symphony
     SC2_TUNE_GOOD_NIGHT,
     SC2_TUNE_BATTERY,      // the signal of a low battery, see sc2_battery.h
+    SC2_TUNE_DOORBELL,
+    SC2_TUNE_CUCKOO,
+    SC2_TUNE_CHIMES,
     SC2_TUNES,
 } sc2_tune_id_t;
 
@@ -43,16 +46,24 @@ typedef struct {
 
 // ---- What is played when. Each mode has its own tune, to be told apart by ear.
 
-typedef enum { SC2_WITH_PAIR, SC2_WITH_PRO, SC2_WITH_GOODBYE, SC2_OCCASIONS } sc2_occasion_t;
+// The search is the console's: somebody looks for the controller.
 
-#define SC2_TUNES_SAVED 2  // bytes, all zero: nothing chosen yet
+typedef enum { SC2_WITH_PAIR, SC2_WITH_PRO, SC2_WITH_GOODBYE, SC2_LOUDNESS, SC2_WITH_SEARCH, SC2_CHOICES } sc2_choice_t;
+
+#define SC2_TUNES_SAVED 3  // bytes, all zero: nothing chosen yet
 void sc2_tunes_load(const uint8_t saved[SC2_TUNES_SAVED]);
 
 // The mode says what it is, all the time, and whether vibration is switched off
-void sc2_tunes_mode(sc2_occasion_t mode, bool silent);
+void sc2_tunes_mode(sc2_choice_t mode, bool silent);
 sc2_tune_id_t sc2_tune_welcome(void);
 sc2_tune_id_t sc2_tune_goodbye(void);
 bool sc2_tune_silent(void);
+
+// Somebody looks for the controller. The driver takes the call, also when vibration is
+// switched off: it has been asked for. After a few seconds nobody waits for an answer.
+sc2_tune_id_t sc2_tune_search(void);
+void sc2_tune_call(uint32_t now_ms);
+bool sc2_tune_called(uint32_t now_ms);
 int8_t sc2_tune_gain(void);  // dB
 
 // ---- Playing

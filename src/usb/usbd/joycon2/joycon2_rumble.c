@@ -24,6 +24,14 @@ void joycon2_rumble_sample(joycon2_rumble_t* r, uint8_t sample)
 {
     r->sample = sample;
     r->started = false;
+    r->searched = sample == JOYCON2_SAMPLE_FIND;
+}
+
+bool joycon2_rumble_searched(joycon2_rumble_t* r)
+{
+    bool searched = r->searched;
+    r->searched = false;
+    return searched;
 }
 
 // A Joy-Con 2 plays sounds with its motor. Here only the rhythm is left of them.

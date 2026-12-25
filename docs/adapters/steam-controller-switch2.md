@@ -90,7 +90,7 @@ that appears.
 | Option | |
 |---|---|
 | `JOYCON2_PAIR_SWAP` | a Pro Controller in the same firmware |
-| `JOYCON2_PAIR_TUNES` | the Steam Controller plays a short tune when it comes, another one in each mode. One before Steam + Y switches it off can be chosen, too, for now only with `JOYCON2_PAIR_DIARY` and a PC. A low battery has a signal of its own, at 20, 10 and 5 %. Nothing is played while vibration is switched off |
+| `JOYCON2_PAIR_TUNES` | the Steam Controller plays a short tune when it comes, another one in each mode. One before Steam + Y switches it off can be chosen, too, for now only with `JOYCON2_PAIR_DIARY` and a PC. A low battery has a signal of its own, at 20, 10 and 5 %. Nothing of this is played while vibration is switched off. As a pair it also plays when the console searches for controllers, that always |
 | `JOYCON2_PAIR_DIARY` | notes in the flash about what a console does, to be read at a PC. For developers |
 | `JOYCON2_PAIR_TRIAL` | counters, and back to the bootloader after 20 seconds without a host. For developers |
 | `JOYCON2_PAIR_TRACE` | with `JOYCON2_PAIR_TRIAL`: also the last steps of core 1. For developers |

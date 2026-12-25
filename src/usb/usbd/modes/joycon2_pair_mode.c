@@ -139,6 +139,8 @@ static void use_buttons(uint32_t buttons)
 }
 
 // Both halves are one controller here and turn together.
+static bool with_sc2;
+
 static void use_motion(const input_event_t* event, bool sc2)
 {
     if (!event->has_motion || back.off & SWITCH_OFF_GYRO) return;
@@ -167,18 +169,18 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     (void)player_index;
     if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
+    with_sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
     stick_x[HUB_SLOT_LEFT] = profile_out->left_x;
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
     stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;
     stick_y[HUB_SLOT_RIGHT] = profile_out->right_y;
-    bool sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
-    bool pads = sc2 && event->has_touch && back.state != SWITCH_BACK_CHOOSING;  // others report fingers on one pad
+    bool pads = with_sc2 && event->has_touch && back.state != SWITCH_BACK_CHOOSING;  // others report fingers on one pad
     bool right = pads && !(back.off & SWITCH_OFF_MOUSE);
     switch_pad_mouse_touch(&mouse, platform_time_us(), right && event->touch[1].active, right && event->touch[1].clicked,
                            event->touch[1].x, event->touch[1].y);
     switch_pad_scroll_touch(&scroll, pads && event->touch[0].active, pads && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
-    use_motion(event, sc2);
+    use_motion(event, with_sc2);
     return true;
 }
 
@@ -423,6 +425,14 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
     hub_diary('C', slot, data, len && data[0] == 0x15 ? 4 : (uint8_t)(len < HUB_DIARY_DATA ? len : HUB_DIARY_DATA));  // 0x15 has keys
     uint8_t reply[JOYCON2_REPLY_MAX];
     uint16_t answered = joycon2_command(&h->joycon, data, len, reply);
+#ifdef CONFIG_SC2_TUNES
+    // A Steam Controller plays a tune, others vibrate. It is not known here before its first
+    // button, but it can be looked for already
+    if (joycon2_rumble_searched(&h->joycon.rumble) && sc2_tune_search()) {
+        if (with_sc2) joycon2_rumble_sample(&h->joycon.rumble, 0);
+        sc2_tune_call(platform_time_ms());
+    }
+#endif
     if (!answered) return;
     memcpy(h->reply, reply, answered);
     h->reply_len = answered;
@@ -449,6 +459,16 @@ static const char* text_of(uint8_t slot, uint8_t index)
     sc2_tune_probe(index, platform_time_ms());
     if (index == 0xEF) return sc2_tunes_text();
     if (index == 0xE8) return sc2_battery_text();
+    if (index == 0xE4) return sc2_state_text();
+    if (index == 0xE5) {
+        static char text[8];
+        snprintf(text, sizeof(text), "off%u", back.off);
+        return text;
+    }
+    if (index == 0xDF) {  // what a console sends to find a controller, over USB
+        static const uint8_t find[] = { 0x0A, 0x91, 0x00, 0x02, 0x00, 0x04, 0x00, 0x00, JOYCON2_SAMPLE_FIND, 0x00, 0x00, 0x00 };
+        hub_usb_received_cb(slot, HUB_EP2_OUT, find, sizeof(find));
+    }
 #endif
     if (index == 0xE9) while (true) {}  // hangs: does the board come back?
     if (index == 0xEA) ((void (*)(void))0)();  // and after a crash?

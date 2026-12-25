@@ -55,6 +55,7 @@ static inline void sc2_battery_told(sc2_battery_t* b)
 
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
 const char* sc2_battery_text(void);  // for a PC: state, level, mV, reports, how old in ms
+const char* sc2_state_text(void);    // state reports, how old in ms, acceleration and turning as they come
 #endif
 
 #endif // SC2_BATTERY_H

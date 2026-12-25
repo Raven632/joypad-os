@@ -50,6 +50,13 @@ static const note_t good_night[] = {
     { 0, R, G5, 140 }, { 170, L, E5, 140 }, { 340, R, C5, 140 }, BOTH(510, G4, 400),
 };
 static const note_t battery[] = { BOTH(0, E5, 100), BOTH(130, A4, 160), BOTH(400, E5, 100), BOTH(530, A4, 160) };
+// For the search: easy to hear and still pleasant. Above 1000 Hz the motors squeak
+static const note_t doorbell[] = { BOTH(0, E5, 260), BOTH(300, C5, 400), BOTH(850, E5, 260), BOTH(1150, C5, 450) };
+static const note_t cuckoo[] = { BOTH(0, G5, 150), BOTH(200, E5, 320), BOTH(700, G5, 150), BOTH(900, E5, 380) };
+static const note_t chimes[] = {
+    { 0, L, G4, 260 }, { 150, R, C5, 260 }, { 300, L, E5, 260 }, { 450, R, G5, 400 },
+    { 900, L, E5, 260 }, { 1050, R, G5, 260 }, { 1200, L, C5, 400 }, { 1350, R, E5, 300 },
+};
 
 #define TUNE(notes) { notes, sizeof(notes) / sizeof(notes[0]) }
 static const struct {
@@ -61,47 +68,68 @@ static const struct {
     [SC2_TUNE_KING] = TUNE(king),               [SC2_TUNE_CAVALRY] = TUNE(cavalry),
     [SC2_TUNE_ROBOT] = TUNE(robot),             [SC2_TUNE_HEART] = TUNE(heart),
     [SC2_TUNE_FATE] = TUNE(fate),               [SC2_TUNE_GOOD_NIGHT] = TUNE(good_night),
-    [SC2_TUNE_BATTERY] = TUNE(battery),
+    [SC2_TUNE_BATTERY] = TUNE(battery),         [SC2_TUNE_DOORBELL] = TUNE(doorbell),
+    [SC2_TUNE_CUCKOO] = TUNE(cuckoo),           [SC2_TUNE_CHIMES] = TUNE(chimes),
 };
 
 // ============================================================================
 // THE CHOICE
 // ============================================================================
 
-// Saved in half bytes: the tune for each occasion and the strength. 0 = not chosen
+// Saved in half bytes: the tunes and the strength. 0 = not chosen
 #define SAVED_NONE 15
-static const uint8_t at_first[SC2_OCCASIONS] = { SC2_TUNE_TWO_NOTES, SC2_TUNE_THREE_NOTES, SC2_TUNE_NONE };
+static const uint8_t at_first[SC2_CHOICES] = {
+    [SC2_WITH_PAIR] = SC2_TUNE_TWO_NOTES, [SC2_WITH_PRO] = SC2_TUNE_THREE_NOTES, [SC2_WITH_SEARCH] = SC2_TUNE_DOORBELL,
+};
 static const int8_t gains[] = { -6, -12, 0 };
 
-static uint8_t choice[SC2_OCCASIONS + 1];
-static sc2_occasion_t mode;
+static uint8_t choice[SC2_CHOICES];
+static sc2_choice_t mode;
 static bool silent = true;  // until a mode has said what it is
 
 void sc2_tunes_load(const uint8_t saved[SC2_TUNES_SAVED])
 {
-    for (int i = 0; i <= SC2_OCCASIONS; i++) choice[i] = saved[i / 2] >> (i % 2 * 4) & 15;
+    for (int i = 0; i < SC2_CHOICES; i++) choice[i] = saved[i / 2] >> (i % 2 * 4) & 15;
 }
 
-void sc2_tunes_mode(sc2_occasion_t now, bool is_silent)
+void sc2_tunes_mode(sc2_choice_t now, bool is_silent)
 {
     mode = now;
     silent = is_silent;
 }
 
-static sc2_tune_id_t tune_for(sc2_occasion_t occasion)
+static sc2_tune_id_t tune_for(sc2_choice_t which)
 {
-    uint8_t id = choice[occasion];
-    if (silent || id == SAVED_NONE) return SC2_TUNE_NONE;
-    return (sc2_tune_id_t)(id == 0 || id >= SC2_TUNES ? at_first[occasion] : id);
+    uint8_t id = choice[which];
+    if (id == SAVED_NONE) return SC2_TUNE_NONE;
+    return (sc2_tune_id_t)(id == 0 || id >= SC2_TUNES ? at_first[which] : id);
 }
 
-sc2_tune_id_t sc2_tune_welcome(void) { return tune_for(mode); }
-sc2_tune_id_t sc2_tune_goodbye(void) { return tune_for(SC2_WITH_GOODBYE); }
+sc2_tune_id_t sc2_tune_welcome(void) { return silent ? SC2_TUNE_NONE : tune_for(mode); }
+sc2_tune_id_t sc2_tune_goodbye(void) { return silent ? SC2_TUNE_NONE : tune_for(SC2_WITH_GOODBYE); }
+sc2_tune_id_t sc2_tune_search(void) { return tune_for(SC2_WITH_SEARCH); }
 bool sc2_tune_silent(void) { return silent; }
+
+#define CALL_MS 3000
+static bool called;
+static uint32_t call_ms;
+
+void sc2_tune_call(uint32_t now_ms)
+{
+    called = true;
+    call_ms = now_ms;
+}
+
+bool sc2_tune_called(uint32_t now_ms)
+{
+    bool now = called && now_ms - call_ms < CALL_MS;
+    called = false;
+    return now;
+}
 
 int8_t sc2_tune_gain(void)
 {
-    uint8_t which = choice[SC2_OCCASIONS];
+    uint8_t which = choice[SC2_LOUDNESS];
     return gains[which < sizeof(gains) ? which : 0];
 }
 
@@ -223,7 +251,7 @@ bool sc2_tunes_chosen(uint8_t saved[SC2_TUNES_SAVED])
     if (!memcmp(choice, fields, sizeof(choice))) return false;
     memcpy(choice, fields, sizeof(choice));
     memset(saved, 0, SC2_TUNES_SAVED);
-    for (int i = 0; i <= SC2_OCCASIONS; i++) saved[i / 2] |= (uint8_t)(choice[i] << (i % 2 * 4));
+    for (int i = 0; i < SC2_CHOICES; i++) saved[i / 2] |= (uint8_t)(choice[i] << (i % 2 * 4));
     return true;
 }
 
@@ -238,7 +266,8 @@ bool sc2_tune_probe_battery(uint8_t* level)
 const char* sc2_tunes_text(void)
 {
     static char text[20];
-    snprintf(text, sizeof(text), "tunes %x%x%x%x", choice[0] & 15, choice[1] & 15, choice[2] & 15, choice[3] & 15);
+    int at = snprintf(text, sizeof(text), "tunes ");
+    for (int i = 0; i < SC2_CHOICES; i++) at += snprintf(&text[at], sizeof(text) - (size_t)at, "%x", choice[i] & 15);
     return text;
 }
 #endif

@@ -101,6 +101,16 @@ static void test_samples(void)
         CHECK(id >= 8 ? on == 0 : on >= expected[id].least_ms && on <= expected[id].most_ms);
         CHECK(!before);
     }
+    // Sample 2 is the search for a controller, told once each time
+    memset(&r, 0, sizeof(r));
+    CHECK(!joycon2_rumble_searched(&r));
+    for (int id = 0; id < 256; id++) {
+        joycon2_rumble_sample(&r, (uint8_t)id);
+        CHECK(joycon2_rumble_searched(&r) == (id == 2) && !joycon2_rumble_searched(&r));
+    }
+    joycon2_rumble_sample(&r, 2);
+    joycon2_rumble_sample(&r, 0);  // found before anybody could tell
+    CHECK(!joycon2_rumble_searched(&r));
     // 0 stops it. Reports of a silent game do not, and a stronger vibration wins.
     joycon2_rumble_sample(&r, 1);
     CHECK(joycon2_rumble_now(&r, 5000) == 140);
