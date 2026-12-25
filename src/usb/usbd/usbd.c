@@ -2486,11 +2486,14 @@ usbd_class_driver_t const* usbd_app_driver_get_cb(uint8_t* driver_count)
 #endif
 
         case USB_OUTPUT_MODE_SWITCH_PRO:
-        case USB_OUTPUT_MODE_JOYCON2:
+        case USB_OUTPUT_MODE_JOYCON2: {
             // TinyUSB asks once after the start, but usbd_swap_mode() changes between the
             // two. The driver takes the second interface of a Joy-Con 2 and nothing else.
-            *driver_count = 1;
-            return usbd_modes[USB_OUTPUT_MODE_JOYCON2]->get_class_driver();
+            // The pair has none: it does not use TinyUSB.
+            const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_JOYCON2];
+            *driver_count = mode->get_class_driver ? 1 : 0;
+            return mode->get_class_driver ? mode->get_class_driver() : NULL;
+        }
 
         case USB_OUTPUT_MODE_XBONE: {
             const usbd_mode_t* mode = usbd_modes[USB_OUTPUT_MODE_XBONE];
