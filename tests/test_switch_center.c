@@ -291,9 +291,73 @@ static void test_limits(void)
     CHECK(gyro[0] == 1 && gyro[1] == 2 && gyro[2] == 3 && !accel[1], "passes");
 }
 
+static matrix_t matrix_of(const float q[4])
+{
+    double x = q[0], y = q[1], z = q[2], w = q[3];
+    matrix_t r = { {
+        { 1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w) },
+        { 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w) },
+        { 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y) },
+    } };
+    return r;
+}
+
+static matrix_t picture(void)
+{
+    float pose[4];
+    switch_center_pose(&center, pose);
+    return matrix_of(pose);
+}
+
+static void test_picture(void)
+{
+    // Reset while it lies flat, then the left grip goes to the floor and the right one up. The grips still
+    // point to the player, in the picture downwards. The left side of the picture is the face then
+    begin(flat, true);
+    rest(10, false);
+    CHECK(apart(picture(), flat) < 0.1, "%f", apart(picture(), flat));
+    rest(20, true);
+    rest(200, false);
+    CHECK(apart(picture(), usual()) < 1, "straight: %f", apart(picture(), usual()));
+    move(0, -90, 0, 250, false);
+    CHECK(apart(picture(), times(usual(), around(0, 1, 0, -90))) < 1, "%f", apart(picture(), times(usual(), around(0, 1, 0, -90))));
+    CHECK(fabs(picture().m[0][1]) < 0.03, "the grips point to the side: %f", picture().m[0][1]);
+
+    // In every position: never a jump, and it turns as the hands do, however the button was used
+    srand(3);
+    for (int round = 0; round < 60; round++) {
+        begin(flat, round & 1);
+        rest(10, false);
+        matrix_t straight = usual();
+        for (int press = 0; press < 4; press++) {
+            for (int i = 0; i < 3; i++) move(rand() % 200 - 100, rand() % 200 - 100, rand() % 200 - 100, 200, false);
+            matrix_t before = picture();
+            rest(1, true);
+            CHECK(apart(picture(), before) < 0.1, "jumps by %f", apart(picture(), before));
+            if (rand() & 1) {
+                move(rand() % 200 - 100, rand() % 200 - 100, rand() % 200 - 100, 200, true);
+                CHECK(apart(picture(), before) < 0.1, "waits: %f", apart(picture(), before));
+                straight = picture();
+            } else {
+                rest(20, true);
+            }
+            for (int i = 0; i < 100; i++) {
+                before = picture();
+                rest(1, false);
+                CHECK(apart(picture(), before) < 2.5, "jumps by %f", apart(picture(), before));  // 600 degrees a second
+            }
+            CHECK(apart(picture(), straight) < 0.5, "%d: in the center, %f", round, apart(picture(), straight));
+            matrix_t from = picture(), hand0 = hand;
+            for (int i = 0; i < 3; i++) move(rand() % 300 - 150, rand() % 300 - 150, rand() % 300 - 150, 200, false);
+            matrix_t expected = times(from, times(inverse(hand0), hand));
+            CHECK(apart(picture(), expected) < 1.5, "%d: %f", round, apart(picture(), expected));
+        }
+    }
+}
+
 static void test_long_play(void)
 {
-    // A minute with resets in it: host and picture on the page still agree
+    // A minute with resets in it: the host is still where it is thought to be
     begin(usual(), true);
     rest(10, false);
     double most = 0;
@@ -301,16 +365,9 @@ static void test_long_play(void)
         double t = i * GAP * 1e-6;
         int phase = i % 2500;
         sample(120 * sin(t * 1.3), 90 * sin(t * 1.9 + 1), 150 * sin(t * 0.8 + 2), phase > 2000 && phase < (i / 2500 % 2 ? 2030 : 2200));
-        const float* q = center.shown;
-        double x = q[0], y = q[1], z = q[2], w = q[3];
-        matrix_t shown = { {
-            { 1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w) },
-            { 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w) },
-            { 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y) },
-        } };
-        most = fmax(most, apart(host, shown));
+        most = fmax(most, apart(host, matrix_of(center.shown)));
     }
-    printf("switch_center: a minute with six resets, host and page apart by at most %.2f degrees\n", most);
+    printf("switch_center: a minute with six resets, off by at most %.2f degrees\n", most);
     CHECK(most < 3, "%f", most);
 }
 
@@ -320,6 +377,7 @@ int main(void)
     test_short();
     test_vertical();
     test_held();
+    test_picture();
     now = UINT32_MAX - 1000000;  // while the clock wraps
     test_limits();
     test_long_play();

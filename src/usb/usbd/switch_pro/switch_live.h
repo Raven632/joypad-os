@@ -20,7 +20,7 @@ typedef struct {
     uint8_t  sticks[4];    // left x, y, right x, y: 128 = center, Y grows downwards
     uint8_t  triggers[2];
     struct { uint8_t state, x, y; } pads[2];  // SWITCH_LIVE_..., 0 = left / top
-    float    pose[4];      // how it is held, as the console is told: switch_center_pose()
+    float    pose[4];      // how it is held: switch_center_pose()
     uint32_t sent;         // JP_BUTTON_... for the console
     uint8_t  sent_sticks[4];
     bool     mouse;        // a finger moves the mouse of the right Joy-Con 2

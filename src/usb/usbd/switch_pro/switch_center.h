@@ -28,6 +28,9 @@ typedef struct {
     float    shown[4];        // what the host is told: world * real * grip, all as x, y, z, w
     float    world[4], grip[4];
     float    center[4];
+    float    picture[4];      // what the page draws: view * real
+    float    view[4];
+    float    picture_center[4];
     bool     used;            // else nothing is changed
     bool     asked;
     switch_center_state_t state;
@@ -45,7 +48,10 @@ void switch_center_ask(switch_center_t* c);
 void switch_center_apply(switch_center_t* c, int16_t accel[3], int16_t gyro[3],
                          uint16_t accel_range, uint16_t gyro_range, uint32_t now_us, bool pressed);
 
-// What the host is told, in the axes of switch_pose.h. All zero: not known
+// How it is held, for a picture of it, in the axes of switch_pose.h. All zero: not known. The picture
+// waits and returns as the host is told, but in between it turns exactly as the hands do. What the
+// host is told cannot do that: when the controller lies flat and passes for
+// tilted by 40 degrees, the grips would point 40 degrees to the side once it stands on its edge.
 void switch_center_pose(const switch_center_t* c, float pose[4]);
 
 #endif // SWITCH_CENTER_H

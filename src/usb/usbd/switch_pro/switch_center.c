@@ -68,6 +68,8 @@ static void go_on(switch_center_t* c)
     back(held, held);
     memcpy(shown_back, c->shown, sizeof(shown_back));
     times(held, shown_back, c->grip);
+    back(c->real.q, held);
+    times(c->picture, held, c->view);
     c->used = true;
     c->state = SWITCH_CENTER_FOLLOWS;
 }
@@ -86,11 +88,11 @@ static void put(int16_t out[3], const float v[3], float unit)
 }
 
 // The next piece of the way to the center, in degrees per second. true: it has arrived
-static bool turn_back(switch_center_t* c, uint32_t gap_us, float dps[3])
+static bool turn_back(float now[4], const float center[4], uint32_t gap_us, float dps[3])
 {
-    float left[4], shown_back[4];
-    back(c->shown, shown_back);
-    times(shown_back, c->center, left);
+    float left[4], now_back[4];
+    back(now, now_back);
+    times(now_back, center, left);
     float sine = sqrtf(left[0] * left[0] + left[1] * left[1] + left[2] * left[2]);
     float angle = 2 * atan2f(sine, fabsf(left[3])) * DEGREES;
     float most = RETURN_DPS * (float)gap_us * 1e-6f;
@@ -98,8 +100,8 @@ static bool turn_back(switch_center_t* c, uint32_t gap_us, float dps[3])
     float speed = sine < 1e-6f || !gap_us ? 0 : (arrives ? angle * 1e6f / (float)gap_us : RETURN_DPS) / sine;
     if (left[3] < 0) speed = -speed;  // the shorter way
     for (int i = 0; i < 3; i++) dps[i] = left[i] * speed;
-    if (arrives) memcpy(c->shown, c->center, sizeof(c->shown));
-    else switch_motion_rotate(c->shown, dps, gap_us);
+    if (arrives) memcpy(now, center, sizeof(left));
+    else switch_motion_rotate(now, dps, gap_us);
     return arrives;
 }
 
@@ -126,7 +128,9 @@ void switch_center_apply(switch_center_t* c, int16_t accel[3], int16_t gyro[3],
     if (first) {
         memcpy(c->world, none, sizeof(none));
         memcpy(c->grip, none, sizeof(none));
+        memcpy(c->view, none, sizeof(none));
         memcpy(c->center, usual, sizeof(usual));
+        memcpy(c->picture_center, usual, sizeof(usual));
         gap = 0;
     }
     if (gap > MAX_GAP_US) gap = 0;
@@ -134,10 +138,12 @@ void switch_center_apply(switch_center_t* c, int16_t accel[3], int16_t gyro[3],
     if (c->state == SWITCH_CENTER_FOLLOWS) {
         times(c->world, c->real.q, c->shown);
         times(c->shown, c->grip, c->shown);
+        times(c->view, c->real.q, c->picture);
     }
     if (c->asked) {
         c->asked = false;
         memcpy(c->center, usual, sizeof(usual));
+        memcpy(c->picture_center, usual, sizeof(usual));
         c->state = SWITCH_CENTER_RETURNS;
     } else if (pressed && c->state != SWITCH_CENTER_HELD) {
         c->state = SWITCH_CENTER_HELD;
@@ -147,6 +153,7 @@ void switch_center_apply(switch_center_t* c, int16_t accel[3], int16_t gyro[3],
             c->state = SWITCH_CENTER_RETURNS;
         } else {
             memcpy(c->center, c->shown, sizeof(c->center));
+            memcpy(c->picture_center, c->picture, sizeof(c->picture_center));
             go_on(c);
         }
     }
@@ -156,7 +163,12 @@ void switch_center_apply(switch_center_t* c, int16_t accel[3], int16_t gyro[3],
     if (c->state != SWITCH_CENTER_FOLLOWS) {
         static const float up[3] = { 0, 0, 1 };
         float dps[3] = { 0 }, gravity[3];
-        bool arrived = c->state == SWITCH_CENTER_RETURNS && turn_back(c, gap, dps);
+        bool arrived = false;
+        if (c->state == SWITCH_CENTER_RETURNS) {
+            float of_picture[3];
+            arrived = turn_back(c->picture, c->picture_center, gap, of_picture);
+            arrived &= turn_back(c->shown, c->center, gap, dps);  // who is first waits for the other
+        }
         seen_from(c->shown, up, gravity);
         put(accel, gravity, per_g);
         put(gyro, dps, per_dps);
@@ -174,5 +186,5 @@ void switch_center_apply(switch_center_t* c, int16_t accel[3], int16_t gyro[3],
 
 void switch_center_pose(const switch_center_t* c, float pose[4])
 {
-    for (int i = 0; i < 4; i++) pose[i] = c->real.known ? c->shown[i] : 0;
+    for (int i = 0; i < 4; i++) pose[i] = c->real.known ? c->picture[i] : 0;
 }
