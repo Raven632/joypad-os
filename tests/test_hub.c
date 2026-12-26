@@ -76,7 +76,7 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
     for (int i = 0; i < data[0]; i++) command_reply[slot][i] = (uint8_t)(data[2] + i + slot);
 }
 
-uint16_t hub_usb_request_cb(uint8_t slot, uint8_t request, uint8_t out[HUB_PACKET])
+uint16_t hub_usb_request_cb(uint8_t slot, uint8_t request, uint8_t out[HUB_CONTROL_MAX])
 {
     if (request != 3) return 0;
     for (int i = 0; i < HUB_PACKET; i++) out[i] = (uint8_t)(i * 3 + slot);

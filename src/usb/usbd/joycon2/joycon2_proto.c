@@ -315,8 +315,8 @@ static uint16_t answer(joycon2_t* s, uint8_t command, uint8_t sub, const uint8_t
             return 0;
         case CMD_INIT:
             if (sub == 0x07) reverse(s->link_key, &arg[6], 16);
-            if (sub == 0x0D) {
-                s->reports_on = true;
+            if (sub == 0x0D || sub == 0x03) {  // begins, or only the reports
+                if (sub == 0x0D || arg[0]) s->reports_on = true;
                 REPLY(0x01, 0x00, 0x00, 0x00);
             }
             if (sub == 0x0F) REPLY(0x05, 0x00, 0x00, 0x00);

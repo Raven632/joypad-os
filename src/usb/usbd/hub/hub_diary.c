@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "hub_diary.h"
+#include "hub_sie.h"
 #include "hardware/flash.h"
+#include "hardware/structs/powman.h"
+#include "hardware/structs/watchdog.h"
 #include "hardware/sync.h"
 #include "platform/platform.h"
 #include <stdio.h>
@@ -48,6 +51,9 @@ void hub_diary_init(void)
         page.start = KEPT[i].start + 1;
         place = (i + 1) % PAGES;
     }
+    uint32_t reset = powman_hw->chip_reset >> 16;  // power, a dip of it, the RESET button, the watchdog ...
+    uint8_t why[3] = { (uint8_t)reset, (uint8_t)(reset >> 8), (uint8_t)watchdog_hw->reason };
+    hub_diary('B', 0, why, sizeof(why));
 }
 
 // Asked for all the time and not worth a line: descriptors and states
@@ -70,30 +76,73 @@ void hub_diary(char kind, uint8_t slot, const void* data, uint8_t len)
     if (page.first < FIRST) before = &page.entries[page.first++];
     else before = &page.entries[FIRST + page.last++ % LAST];
     *before = e;
-    if (strchr("RZWrdcNGOo", kind)) {
+    if (strchr("RZWrdcNGOoLAQ", kind)) {
         must_save = true;
         save_at = e.ms + (active ? 10000 : 2000);  // writing takes longer than a controller may be silent
     }
+}
+
+static void write_sector(uint32_t sector)
+{
+    uint32_t part = sector * FLASH_SECTOR_SIZE, to = OFFSET + place * sizeof(page) + part;
+    uint32_t state = save_and_disable_interrupts();  // core 1 never uses the flash
+    flash_range_erase(to, FLASH_SECTOR_SIZE);
+    flash_range_program(to, (const uint8_t*)&page + part, FLASH_SECTOR_SIZE);
+    restore_interrupts(state);
+}
+
+static bool room(void)
+{
+    return (uintptr_t)&__flash_binary_end - XIP_BASE <= OFFSET;
+}
+
+void hub_diary_save(void)
+{
+    for (uint32_t sector = SECTORS; sector-- && room();) write_sector(sector);
+}
+
+// How well core 1 follows, when that has changed
+#define COUNTERS_MS 10000
+static uint8_t most(uint32_t count)
+{
+    return count < UINT8_MAX ? (uint8_t)count : UINT8_MAX;
+}
+
+static void note_counters(uint32_t now)
+{
+    static uint32_t looked_ms, pauses, unknown, trouble;
+    if (now - looked_ms < COUNTERS_MS) return;
+    looked_ms = now;
+    volatile hub_sie_stats_t* s = &hub_sie_stats;
+    uint32_t all = s->tight + s->late + s->blind + s->overtime;
+    if (all != trouble || s->pauses != pauses) {
+        uint8_t data[HUB_DIARY_DATA] = {
+            most(s->pauses - pauses), most(s->longest_pause / HUB_CLOCK_KHZ), most(s->tight), most(s->late), most(s->blind),
+            most(s->overtime), most(s->unknown - unknown), s->phase, s->levels,
+        };
+        hub_diary('Q', 0, data, sizeof(data));
+        s->longest_pause = 0;
+    }
+    trouble = all;
+    pauses = s->pauses;
+    unknown = s->unknown;
 }
 
 void hub_diary_task(bool host_active)
 {
     active = host_active;
     uint32_t now = platform_time_ms();
+    note_counters(now);
     if ((!must_save && !to_write) || (int32_t)(now - save_at) < 0) return;
     if (!to_write) {
         if (now - noted_ms < 1500 && now - save_at < 20000) return;  // not while the host talks to us
-        if ((uintptr_t)&__flash_binary_end - XIP_BASE > OFFSET) return;
+        if (!room()) return;
         must_save = false;
         to_write = SECTORS;
     }
     to_write--;
     if (to_write) save_at = now + 200;  // one at a time, the controller waits meanwhile
-    uint32_t part = to_write * FLASH_SECTOR_SIZE, to = OFFSET + place * sizeof(page) + part;
-    uint32_t state = save_and_disable_interrupts();  // core 1 never uses the flash
-    flash_range_erase(to, FLASH_SECTOR_SIZE);
-    flash_range_program(to, (const uint8_t*)&page + part, FLASH_SECTOR_SIZE);
-    restore_interrupts(state);
+    write_sector(to_write);
 }
 
 const char* hub_diary_text(uint8_t index)

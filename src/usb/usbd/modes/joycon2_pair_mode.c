@@ -11,6 +11,8 @@
 #include "descriptors/joycon2_descriptors.h"
 #include "hub/hub_usb.h"
 #include "hub/hub_diary.h"
+#include "hub/pair_return.h"
+#include "joycon2/joycon2_pipe.h"
 #include "joycon2/joycon2_proto.h"
 #include "joycon2/switch_pad_mouse.h"
 #include "switch_pro/switch_pro_proto.h"
@@ -33,11 +35,13 @@
 #include "pico/bootrom.h"
 #include <stdio.h>
 #endif
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+#include "hub/trial_winusb.h"
+#endif
 
 typedef struct {
     joycon2_t joycon;
-    uint8_t   reply[JOYCON2_REPLY_MAX];
-    uint16_t  reply_len;  // 0 = nothing to send
+    joycon2_pipe_t pipe;  // commands and what waits as a reply
 } half_t;
 static half_t halves[HUB_SLOTS];  // the one of the hub is not used
 
@@ -65,6 +69,7 @@ static light_t light;
 static bool connected;
 
 static switch_wake_t wake;
+static pair_return_t giving_up;  // the console, not we
 static bool calling;           // trying to wake the host
 static uint32_t calling_ms;
 static uint32_t active_ms;     // when the host was last there
@@ -97,6 +102,7 @@ static void pair_init(void)
     switch_back_init(&back, settings ? settings->back_buttons : NULL);
     light = LIGHT_WAITING;
     switch_wake_init(&wake, router_controllers_on_count());
+    pair_return_init(&giving_up);
     calling = false;
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     hub_diary_init();
@@ -112,7 +118,13 @@ static bool pair_is_ready(void)
 // The Pro Controller comes. That does nothing in a firmware without one.
 static void use_buttons(uint32_t buttons)
 {
-    if (switch_back_update(&back, buttons, platform_time_ms())) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
+    if (switch_back_update(&back, buttons, platform_time_ms())) {
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+        hub_diary('M', 0, NULL, 0);
+        hub_diary_save();
+#endif
+        usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
+    }
     buttons_now = switch_back_apply(&back, buttons);
 }
 
@@ -186,8 +198,43 @@ static bool pair_get_feedback(output_feedback_t* fb)
 static bool host_active(void)
 {
     uint32_t now = platform_time_ms();
-    if (hub_usb_configured(HUB_SLOT_HUB) && !hub_usb_suspended()) active_ms = now;
+    bool gone_to_sleep = giving_up.lost && giving_up.shut_down;
+    if (hub_usb_configured(HUB_SLOT_HUB) && !hub_usb_suspended() && !gone_to_sleep) active_ms = now;
     return active_ms && now - active_ms < ASLEEP_MS;
+}
+
+static bool works(uint8_t slot)
+{
+    return hub_usb_configured(slot) && halves[slot].joycon.reports_on;
+}
+
+// The console is awake, but does not ask us any more: the next button brings us back
+static void return_to_host(void)
+{
+    pair_return_now_t now = {
+        .frame = hub_sie_frame(),
+        .tokens = { hub_sie_stats.tokens[HUB_SLOT_RIGHT], hub_sie_stats.tokens[HUB_SLOT_LEFT] },
+        .ready = { works(HUB_SLOT_RIGHT), works(HUB_SLOT_LEFT) },
+        .buttons = buttons_now,
+    };
+    bool lost = giving_up.lost;
+    pair_return_action_t action = pair_return_update(&giving_up, &now, platform_time_ms());
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+    if (giving_up.lost != lost) {
+        uint8_t state[6] = { now.ready[0], now.ready[1], hub_usb_configured(HUB_SLOT_HUB), giving_up.shut_down,
+                             (uint8_t)hub_usb_port(HUB_SLOT_RIGHT), (uint8_t)hub_usb_port(HUB_SLOT_LEFT) };
+        hub_diary(giving_up.lost ? 'L' : 'A', 0, state, sizeof(state));
+    }
+#endif
+    (void)lost;
+    if (action == PAIR_RETURN_LEAVE) {
+        hub_diary('d', 1, NULL, 0);
+        hub_sie_disconnect();
+        hub_usb_init();
+    } else if (action == PAIR_RETURN_COME_BACK) {
+        hub_diary('c', 1, NULL, 0);
+        hub_sie_connect();
+    }
 }
 
 // A short press of Home or a controller that has just been switched on wakes the host: first
@@ -210,7 +257,9 @@ static void wake_host(void)
     if (home != home_before) hub_diary('H', active, &home, 1);
     home_before = home;
 #endif
-    switch (switch_wake_update(&wake, active, home, router_controllers_on_count(), now)) {
+    // A host that is awake needs no waking: return_to_host() is for that
+    bool awake = active || giving_up.away || (giving_up.lost && !giving_up.shut_down);
+    switch (switch_wake_update(&wake, awake, home, router_controllers_on_count(), now)) {
         case SWITCH_WAKE_RESUME:
             hub_diary('r', hub_usb_suspended(), (&(uint8_t[3]){ hub_usb_may_wake(0), hub_usb_may_wake(1), hub_usb_may_wake(2) }), 3);
             calling = true;
@@ -242,11 +291,11 @@ static light_t light_of_sleep(void)
 
 static void update_light(void)
 {
-    bool right = hub_usb_configured(HUB_SLOT_RIGHT) && halves[HUB_SLOT_RIGHT].joycon.reports_on;
-    bool left = hub_usb_configured(HUB_SLOT_LEFT) && halves[HUB_SLOT_LEFT].joycon.reports_on;
+    bool right = works(HUB_SLOT_RIGHT), left = works(HUB_SLOT_LEFT);
     light_t next = LIGHT_WAITING;
     if (hub_sie_failed()) next = LIGHT_FAILED;
     else if (wake.host_seen && !host_active()) next = light_of_sleep();
+    else if (giving_up.lost) next = LIGHT_ASLEEP;
     else if (right && left) next = joycon2_mouse_wanted(&halves[HUB_SLOT_RIGHT].joycon) ? LIGHT_MOUSE : LIGHT_BOTH;
     else if (right || left) next = LIGHT_ONE;
     if (next == light) return;
@@ -259,7 +308,7 @@ static void update_light(void)
         case LIGHT_MOUSE:  leds_set_color(0, 64, 0); break;   // green: with the mouse
         case LIGHT_FAILED:                                    // red: core 1 does not follow,
         case LIGHT_NOT_HEARD: leds_set_color(64, 0, 0); break;  // or the host does not wake up
-        case LIGHT_ASLEEP:                                    // white: the host sleeps,
+        case LIGHT_ASLEEP:                                    // white: the host sleeps or has given us up,
         case LIGHT_CALLING: leds_set_color(24, 24, 24); break;  // blinking: we try to wake it
         case LIGHT_PAUSE:  leds_set_color(0, 0, 0); break;
         default:
@@ -271,8 +320,9 @@ static void update_light(void)
 
 static void send_reply(uint8_t slot)
 {
-    half_t* h = &halves[slot];
-    if (h->reply_len && hub_usb_send(slot, HUB_EP2_IN, h->reply, h->reply_len)) h->reply_len = 0;
+    const uint8_t* reply = NULL;
+    uint16_t len = joycon2_pipe_next(&halves[slot].pipe, &reply);
+    if (len && hub_usb_send(slot, HUB_EP2_IN, reply, len)) joycon2_pipe_sent(&halves[slot].pipe);
 }
 
 static bool stick_moved(uint8_t slot)
@@ -396,8 +446,15 @@ static void restart_if_failed(void)
 {
     static uint32_t well_ms;
     uint32_t now = platform_time_ms();
-    if (!hub_sie_failed()) well_ms = now;
-    else if (now - well_ms >= FAILED_MS) platform_reboot();
+    if (!hub_sie_failed()) {
+        well_ms = now;
+    } else if (now - well_ms >= FAILED_MS) {
+#ifdef CONFIG_JOYCON2_PAIR_DIARY
+        hub_diary('F', 0, NULL, 0);
+        hub_diary_save();
+#endif
+        platform_reboot();
+    }
 }
 
 #define MOST_EVENTS 32  // at once: without a host the bus can look like one reset after the other
@@ -411,6 +468,7 @@ static void pair_task(void)
         connected = true;
     }
     use_buttons(back.before);  // time passes, too
+    return_to_host();
     wake_host();
     update_light();
     restart_if_failed();
@@ -442,7 +500,7 @@ static void pair_task(void)
 void hub_usb_configured_cb(uint8_t slot)
 {
     joycon2_connect(&halves[slot].joycon);
-    halves[slot].reply_len = 0;
+    joycon2_pipe_reset(&halves[slot].pipe);
     asked[slot] = SWITCH_SETUP_NONE;
 }
 
@@ -451,9 +509,17 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
     half_t* h = &halves[slot];
     if (channel == HUB_EP1_OUT && !setup_received(slot, data, len)) joycon2_output(&h->joycon, data, len, platform_time_us());
     if (channel != HUB_EP2_OUT) return;
-    hub_diary('C', slot, data, len && data[0] == 0x15 ? 4 : (uint8_t)(len < HUB_DIARY_DATA ? len : HUB_DIARY_DATA));  // 0x15 has keys
-    uint8_t reply[JOYCON2_REPLY_MAX];
-    uint16_t answered = joycon2_command(&h->joycon, data, len, reply);
+    uint16_t all = joycon2_pipe_packet(&h->pipe, data, len);
+    if (!all) return;  // more is to come
+    const uint8_t* command = h->pipe.command;
+    hub_diary('C', slot, command, command[0] == 0x15 ? 4 : (uint8_t)(all < HUB_DIARY_DATA ? all : HUB_DIARY_DATA));  // 0x15 has keys
+    if (all >= 4) pair_return_command(&giving_up, command[0], command[3]);
+    uint8_t* reply = joycon2_pipe_reply(&h->pipe);
+    if (!reply) {  // the host does not fetch them: the oldest one makes room
+        joycon2_pipe_sent(&h->pipe);
+        reply = joycon2_pipe_reply(&h->pipe);
+    }
+    joycon2_pipe_replied(&h->pipe, joycon2_command(&h->joycon, command, all, reply));
 #ifdef CONFIG_SC2_TUNES
     // A Steam Controller plays a tune, others vibrate. It is not known here before its first
     // button, but it can be looked for already
@@ -462,13 +528,13 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
         sc2_tune_call(sc2_tune_search(), 0, platform_time_ms());  // as loud as it can
     }
 #endif
-    if (!answered) return;
-    memcpy(h->reply, reply, answered);
-    h->reply_len = answered;
 }
 
-uint16_t hub_usb_request_cb(uint8_t slot, uint8_t request, uint8_t out[HUB_PACKET])
+uint16_t hub_usb_request_cb(uint8_t slot, uint8_t request, uint8_t out[HUB_CONTROL_MAX])
 {
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+    if (request == TRIAL_WINUSB_REQUEST) return trial_winusb(hub_usb_request_index(slot), JOYCON2_ITF_VENDOR, out);
+#endif
     return joycon2_request(&halves[slot].joycon, request, out);
 }
 
@@ -531,7 +597,13 @@ static const char* text_of(uint8_t slot, uint8_t index)
         return text;
     }
 #endif
-    if (index >= 0xC0 && index < 0xDF) {  // 0xC0 + the phase to use, 0xC0 = the one that was found
+    if (index == 0xDE) {
+        snprintf(text, sizeof(text), "pause%lu,%lu ?after%lu,%lu,%lu,%lu", (unsigned long)s->pauses, (unsigned long)(s->longest_pause / HUB_CLOCK_KHZ),
+                 (unsigned long)s->unknown_after[0], (unsigned long)s->unknown_after[1], (unsigned long)s->unknown_after[2],
+                 (unsigned long)s->unknown_after[3]);
+        return text;
+    }
+    if (index >= 0xC0 && index < 0xDE) {  // 0xC0 + the phase to use, 0xC0 = the one that was found
         hub_sie_stats.phase_wanted = index == 0xC0 ? s->phase : index - 0xC0u;
         snprintf(text, sizeof(text), "phase %lu", (unsigned long)s->phase_wanted);
         return text;
@@ -558,6 +630,9 @@ static const char* text_of(uint8_t slot, uint8_t index)
                  (unsigned long)s->longest_token, (unsigned long)s->longest_frame, (unsigned long)s->unknown, s->unknown_kind);
         return text;
     }
+#endif
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+    if (index == 3) return "T1";  // Windows remembers a device by it, and that this one had no driver
 #endif
     if (index == 0xEE) return "MSFT100\x01";
     if (index < 1 || index > sizeof(joycon2_strings) / sizeof(joycon2_strings[0])) return NULL;

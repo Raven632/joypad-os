@@ -110,6 +110,19 @@ HUB_INLINE void trace(uint32_t letter, uint32_t a, uint32_t b)
 #define count(what) ((void)0)
 #endif
 
+#if defined(CONFIG_JOYCON2_PAIR_TRIAL) || defined(CONFIG_JOYCON2_PAIR_DIARY)
+#define LONG_PAUSE (12 * HUB_CLOCK_KHZ)
+HUB_INLINE void hub_asked(void)
+{
+    uint32_t now = hw_cycles(), pause = now - hub_sie_stats.hub_asked_at;
+    hub_sie_stats.hub_asked_at = now;
+    if (pause > LONG_PAUSE) hub_sie_stats.pauses++;
+    if (pause > hub_sie_stats.longest_pause) hub_sie_stats.longest_pause = pause;
+}
+#else
+#define hub_asked() ((void)0)
+#endif
+
 static const hub_route_t* route;     // in use
 static uint32_t active;              // the device the controller answers for
 static uint32_t pipes_of;            // whose EP1 and EP2 it has
@@ -490,6 +503,7 @@ HUB_INLINE void token(uint32_t found, uint32_t read_at)
             if (pending) note(pending, hw_buffers_done(), active, pipes_of);
             trace('T', slot << 16 | found, hw_cycles() - read_at);
             hub_sie_stats.tokens[slot]++;
+            if (slot == HUB_SLOT_HUB) hub_asked();
             return;
         }
         // Only the pipes are another one's
@@ -519,6 +533,7 @@ HUB_INLINE void token(uint32_t found, uint32_t read_at)
     trace('B', slot << 16 | found, took);
     trace('H', hw_memory()[AT_BUFFER + HUB_EP0_OUT], hw_memory()[AT_BUFFER + HUB_EP0_IN]);
     hub_sie_stats.tokens[slot]++;
+    if (slot == HUB_SLOT_HUB) hub_asked();
     hub_sie_stats.switches++;
     hub_sie_stats.levels = (uint8_t)levels;
     if (took > hub_sie_stats.slowest) hub_sie_stats.slowest = took;
@@ -711,6 +726,9 @@ void HUB_RAM(hub_sie_core1)(void)
     bool between = false;  // two packets
     bool quiet = true;     // no frames: not connected, reset or asleep
     bool busy = false;     // there was a token in this frame
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+    uint32_t before = 0;   // what was read last
+#endif
     running = true;
     for (;;) {
 #ifdef CONFIG_JOYCON2_PAIR_TRIAL
@@ -762,7 +780,13 @@ void HUB_RAM(hub_sie_core1)(void)
         } else if (!hub_wire_known(found & 0xFF)) {
             hub_sie_stats.unknown++;
             hub_sie_stats.unknown_kind = (uint8_t)found;
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+            hub_sie_stats.unknown_after[before & FOUND_TOKEN ? 0 : before == (FOUND_OTHER | HUB_WIRE_SOF) ? 1 : before == FOUND_WORK ? 2 : 3]++;
+#endif
         }
+#ifdef CONFIG_JOYCON2_PAIR_TRIAL
+        before = found;
+#endif
         if (!ready) {
             phase = try_phases(phase, found);
             quiet = true;  // no packet can be relied on yet
@@ -808,6 +832,11 @@ void hub_sie_disconnect(void)
 void hub_sie_resume(void)
 {
     hw_set_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_RESUME_BITS);  // clears itself
+}
+
+uint16_t hub_sie_frame(void)
+{
+    return ready ? (uint16_t)(usb_hw->sof_rd & USB_SOF_RD_BITS) : 0;  // before that core 1 looks at it itself
 }
 
 #endif // HUB_SIE_TEST

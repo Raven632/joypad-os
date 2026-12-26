@@ -1497,6 +1497,8 @@ target_sources(joypad_usb_rp2350usba_pair PUBLIC ${COMMON_SOURCES} ${USB_DEVICE_
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/switch_pro/switch_center.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_wire.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_usb.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/pair_return.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/joycon2/joycon2_pipe.c
     $<$<BOOL:${JOYCON2_PAIR_TUNES}>:${CMAKE_CURRENT_SOURCE_DIR}/usb/usbh/hid/devices/vendors/valve/sc2_tune.c>
     $<$<BOOL:${JOYCON2_PAIR_DIARY}>:${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_diary.c>
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_sie.c

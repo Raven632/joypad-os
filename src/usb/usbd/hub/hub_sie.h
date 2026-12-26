@@ -18,14 +18,10 @@
 #include <stdint.h>
 
 #define HUB_PACKET 64
-// Bit of a configuration descriptor: we are able to wake the host. The real ones do not say so
-// (ndeadly/switch2_controller_research), they use Bluetooth. A build with the diary tries it.
+// Bit of a configuration descriptor: we are able to wake the host (0x20). The real ones do not
+// say so (ndeadly/switch2_controller_research), they use Bluetooth.
 #ifndef HUB_CAN_WAKE
-#ifdef CONFIG_JOYCON2_PAIR_DIARY
-#define HUB_CAN_WAKE 0x20
-#else
 #define HUB_CAN_WAKE 0
-#endif
 #endif
 
 #define HUB_CLOCK_KHZ 240000  // the system clock it needs: 20 cycles for a level
@@ -51,6 +47,7 @@ void hub_sie_disconnect(void);   // and now it does not. Afterwards hub_usb_init
 void hub_sie_resume(void);       // wakes a suspended bus, if the host cares
 bool hub_sie_ready(void);        // the wire can be read, other devices than the hub may appear
 bool hub_sie_failed(void);
+uint16_t hub_sie_frame(void);    // number of the last frame: it stands still when the bus sleeps
 bool hub_sie_event(hub_event_t* event);
 
 // One packet. DONE follows, unless the host starts a new control transfer (EP0) or resets.
@@ -87,7 +84,13 @@ typedef struct {
     uint8_t  unknown_kind;   // the last one
     uint8_t  phase, first_phase, last_phase;
     uint8_t  levels;         // of the address are read
+    // Only counted with CONFIG_JOYCON2_PAIR_TRIAL or CONFIG_JOYCON2_PAIR_DIARY: the hub is asked
+    // every 8 ms. A host gives it up when it gets no answer three times.
+    uint32_t hub_asked_at;   // clock cycles
+    uint32_t longest_pause;  // between two of these questions
+    uint32_t pauses;         // longer than 12 ms
     // Only counted with CONFIG_JOYCON2_PAIR_TRIAL:
+    uint32_t unknown_after[4];  // what was read before: a token, a frame, nothing (a SETUP was noted), others
     uint32_t setup_tokens[HUB_SLOTS], setups[HUB_SLOTS];  // announced, and really received
     uint32_t nobody;         // tokens whose levels are nobody's
     uint32_t nobody_found;   // the last one: kind and levels

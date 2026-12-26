@@ -625,3 +625,13 @@ bool hub_usb_may_wake(uint8_t slot)
 {
     return devices[slot].may_wake;
 }
+
+uint16_t hub_usb_port(uint8_t slot)
+{
+    return slot == HUB_SLOT_HUB ? 0 : ports[slot - 1].status;
+}
+
+uint16_t hub_usb_request_index(uint8_t slot)
+{
+    return devices[slot].control.index;
+}
