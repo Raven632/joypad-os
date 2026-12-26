@@ -18,6 +18,7 @@
 #include "switch_pro/switch_back.h"
 #ifdef CONFIG_JOYCON2_PAIR
 #include "setup_channel.h"
+#include "switch_pro/switch_center.h"
 #endif
 #include "core/buttons.h"
 #include "core/router/router.h"
@@ -45,6 +46,7 @@ static uint32_t last_rumble_ms;
 static switch_wake_t wake;
 static switch_back_t back;  // the back buttons, also change to the mouse
 #ifdef CONFIG_JOYCON2_PAIR
+static switch_center_t center;        // puts the gyroscope straight
 static switch_live_t live;            // for the page with the settings
 static switch_setup_command_t asked;  // waits for its answer
 #endif
@@ -73,6 +75,7 @@ static void switch_pro_mode_init(void)
 #ifdef CONFIG_JOYCON2_PAIR
     const flash_t* settings = flash_get_settings();
     switch_back_init(&back, settings ? settings->back_buttons : NULL);
+    switch_center_forget(&center);
     switch_live_init(&live);
     asked = SWITCH_SETUP_NONE;
 #else
@@ -111,7 +114,7 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     use_buttons(buttons);
     bool sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
 #ifdef CONFIG_JOYCON2_PAIR
-    switch_live_event(&live, event, buttons, sc2, platform_time_us());
+    switch_live_event(&live, event, buttons);
 #endif
     input.lx = profile_out->left_x;
     input.ly = profile_out->left_y;
@@ -133,10 +136,20 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
             motion_sc2_to_ds4_frame(accel);
             motion_sc2_to_ds4_frame(gyro);
         }
+#ifdef CONFIG_JOYCON2_PAIR
+        switch_center_apply(&center, accel, gyro, event->accel_range, event->gyro_range, platform_time_us(),
+                            switch_back_center(&back, buttons));
+#endif
         switch_motion_add(&pro.motion, accel, gyro, event->accel_range, event->gyro_range, platform_time_us());
     } else {
         switch_motion_stop(&pro.motion);
+#ifdef CONFIG_JOYCON2_PAIR
+        switch_center_forget(&center);
+#endif
     }
+#ifdef CONFIG_JOYCON2_PAIR
+    switch_center_pose(&center, live.pose);
+#endif
     return true;
 }
 
@@ -150,6 +163,7 @@ static void switch_pro_mode_handle_output(uint8_t report_id, const uint8_t* data
                                                : setup_channel_received(data, len, &back);
     if (command != SWITCH_SETUP_NONE) {
         asked = command;
+        if (command == SWITCH_SETUP_CENTER) switch_center_ask(&center);
         if (back.off & ~before & SWITCH_OFF_MOUSE) memset(&pad, 0, sizeof(pad));
         return;
     }

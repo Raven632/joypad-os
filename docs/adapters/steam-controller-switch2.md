@@ -52,7 +52,9 @@ L4 has to be down before "..." is pressed. When Steam is pressed first and the c
 takes that for a press of Home and may open its menu.
 
 Everything else is chosen on a page in a browser, with the board at a PC: gyro, vibration and the
-right trackpad on or off, what each back button repeats, the tunes and how loud they are. It also shows
+right trackpad on or off, what each back button repeats, the tunes and how loud they are. A back button
+can also put the gyroscope straight: a short press turns back to the center, and while it is held the aim
+stays where it is, so that one can sit down in another way. It also shows
 the battery of the controller and, live, what is pressed on it, how it is held and what the console gets out of that.
 Each mode is another USB device, so the browser asks once for each. The page is a part of
 [steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2) and needs WebHID, which

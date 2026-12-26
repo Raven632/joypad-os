@@ -13,6 +13,7 @@
 //     1 ask                     nothing
 //     2 save                    the back buttons (3 bytes, switch_back.h), the tunes (3 bytes, sc2_tune.h)
 //     3 play                    number of a tune, loudness
+//     4 center                  nothing: the gyroscope straight, switch_center_ask()
 //   from the board, report 5 of a Joy-Con 2, 0x81 of a Pro Controller
 //                               A2 'S' 'C' '2', the command, version of all this = 1, what the
 //                               firmware has (bits: SWITCH_SETUP_HAS_...), back buttons, tunes,
@@ -38,7 +39,7 @@
 #define SWITCH_SETUP_HAS_PRO    2   // the other mode
 #define SWITCH_SETUP_HAS_LIVE   4   // what is pressed now
 
-typedef enum { SWITCH_SETUP_NONE, SWITCH_SETUP_ASK, SWITCH_SETUP_SAVE, SWITCH_SETUP_PLAY } switch_setup_command_t;
+typedef enum { SWITCH_SETUP_NONE, SWITCH_SETUP_ASK, SWITCH_SETUP_SAVE, SWITCH_SETUP_PLAY, SWITCH_SETUP_CENTER } switch_setup_command_t;
 
 typedef struct {
     uint8_t has;
@@ -55,7 +56,7 @@ static inline switch_setup_command_t switch_setup_command(const uint8_t* report,
 {
     if (len != SWITCH_SETUP_LEN || report[0] != SWITCH_SETUP_REPORT_IN) return SWITCH_SETUP_NONE;
     if (memcmp(&report[1], switch_setup_sign, sizeof(switch_setup_sign))) return SWITCH_SETUP_NONE;
-    if (report[5] < SWITCH_SETUP_ASK || report[5] > SWITCH_SETUP_PLAY) return SWITCH_SETUP_NONE;
+    if (report[5] < SWITCH_SETUP_ASK || report[5] > SWITCH_SETUP_CENTER) return SWITCH_SETUP_NONE;
     *data = &report[6];
     return (switch_setup_command_t)report[5];
 }

@@ -205,6 +205,37 @@ static void test_jobs(void)
     CHECK(press(L4 | CAPTURE) && seen == 0);
 }
 
+// The gyroscope is put straight by a button that the console does not hear of
+static void test_center(void)
+{
+    uint8_t stored[SWITCH_BACK_STORED_LEN];
+    for (int i = 0; i < 4; i++) {
+        uint8_t job[4] = { 1, 2, 3, 4 };
+        job[i] = SWITCH_BACK_CENTER;
+        pack(job, 0, stored);
+        switch_back_init(&back, stored);
+        press(back_button[i]);
+        CHECK(!switch_back_center(&back, back_button[i]));  // still down from the change of the mode
+        press(0);
+        CHECK(!switch_back_center(&back, 0));
+        for (int other = 0; other < 4; other++) {
+            press(back_button[other]);
+            CHECK(switch_back_center(&back, back_button[other]) == (other == i));
+            CHECK(seen == (other == i ? 0 : 1u << other));
+            press(0);
+        }
+        uint32_t all = JP_BUTTON_L4 | JP_BUTTON_R4 | JP_BUTTON_L5 | JP_BUTTON_R5;
+        press(all | JP_BUTTON_L1);
+        CHECK(switch_back_center(&back, all) && seen == ((0xFu & ~(1u << i)) | JP_BUTTON_L1));
+        press(0);
+        // As a part of the combination it does nothing
+        press(L4);
+        press(L4 | CAPTURE);
+        CHECK(!switch_back_center(&back, L4 | CAPTURE) && seen == 0);
+        press(0);
+    }
+}
+
 static void test_storage(void)
 {
     // Every state is understood, and nonsense switches nothing off
@@ -238,6 +269,7 @@ int main(void)
     test_swap();
     now = UINT32_MAX - 1500;
     test_jobs();
+    test_center();
     test_storage();
     printf("switch_back: %d checks, %d failed\n", checks, failures);
     return failures != 0;

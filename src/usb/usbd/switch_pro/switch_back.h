@@ -3,7 +3,8 @@
 //
 // Pure logic, tested on a PC: tests/test_switch_back.c.
 //
-// The host knows no back buttons, so each one repeats an ordinary button. Which one, and what
+// The host knows no back buttons, so each one repeats an ordinary button, or puts the gyroscope
+// straight (switch_center.h). Which one, and what
 // is switched off, is chosen on a PC (switch_setup.h) and only read from the settings here.
 //
 // There is one combination: L4 is held, then the button the console knows as Capture, and both
@@ -19,8 +20,10 @@
 
 #define SWITCH_BACK_COUNT 4          // L4, R4, L5, R5
 #define SWITCH_BACK_STORED_LEN 3     // in the settings, the lowest bit first:
-                                     // 4 x 5 bits: number of the JP_BUTTON bit + 1, 0 = none
+                                     // 4 x 5 bits: number of the JP_BUTTON bit + 1, 0 = none,
+                                     // SWITCH_BACK_CENTER
                                      // 4 bits: SWITCH_OFF_...
+#define SWITCH_BACK_CENTER 19        // no button of the console
 #define SWITCH_OFF_GYRO   1
 #define SWITCH_OFF_RUMBLE 2
 #define SWITCH_OFF_MOUSE  4          // the right trackpad
@@ -50,5 +53,8 @@ void switch_back_cancel(switch_back_t* b);
 
 // The buttons for the host, after switch_back_update()
 uint32_t switch_back_apply(const switch_back_t* b, uint32_t buttons);
+
+// Whether one with SWITCH_BACK_CENTER is held, after switch_back_update()
+bool switch_back_center(const switch_back_t* b, uint32_t buttons);
 
 #endif // SWITCH_BACK_H

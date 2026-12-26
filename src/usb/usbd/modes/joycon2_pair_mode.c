@@ -16,6 +16,7 @@
 #include "switch_pro/switch_pro_proto.h"
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_back.h"
+#include "switch_pro/switch_center.h"
 #include "setup_channel.h"
 #include "switch_pro/switch_wake.h"
 #include "platform/platform.h"
@@ -45,6 +46,7 @@ static uint8_t  stick_x[HUB_SLOTS], stick_y[HUB_SLOTS];
 static switch_pad_mouse_t mouse;    // the right trackpad
 static switch_pad_scroll_t scroll;  // the left one steps through menus
 static switch_back_t back;          // the back buttons
+static switch_center_t center;      // puts the gyroscope straight
 static switch_live_t live;          // for the page with the settings
 
 // A mouse on the table does not turn, so the gyroscope of the right half rests as long.
@@ -89,6 +91,7 @@ static void pair_init(void)
     joycon2_left_descriptors(left_device, left_report);
     memset(&mouse, 0, sizeof(mouse));
     memset(&scroll, 0, sizeof(scroll));
+    switch_center_forget(&center);
     switch_live_init(&live);
     const flash_t* settings = flash_get_settings();
     switch_back_init(&back, settings ? settings->back_buttons : NULL);
@@ -116,9 +119,12 @@ static void use_buttons(uint32_t buttons)
 // Both halves are one controller here and turn together.
 static bool with_sc2;
 
-static void use_motion(const input_event_t* event, bool sc2)
+static void use_motion(const input_event_t* event, bool sc2, bool to_center)
 {
-    if (!event->has_motion || back.off & SWITCH_OFF_GYRO) return;
+    if (!event->has_motion || back.off & SWITCH_OFF_GYRO) {
+        switch_center_forget(&center);
+        return;
+    }
     int16_t accel[3], gyro[3];
     memcpy(accel, event->accel, sizeof(accel));
     memcpy(gyro, event->gyro, sizeof(gyro));
@@ -126,6 +132,7 @@ static void use_motion(const input_event_t* event, bool sc2)
         motion_sc2_to_ds4_frame(accel);
         motion_sc2_to_ds4_frame(gyro);
     }
+    switch_center_apply(&center, accel, gyro, event->accel_range, event->gyro_range, platform_time_us(), to_center);
     for (int slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
         joycon2_motion_add(&halves[slot].joycon.motion, accel, gyro, event->accel_range, event->gyro_range);
     }
@@ -145,7 +152,7 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
     with_sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
-    switch_live_event(&live, event, buttons, with_sc2, platform_time_us());
+    switch_live_event(&live, event, buttons);
     stick_x[HUB_SLOT_LEFT] = profile_out->left_x;
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
     stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;
@@ -156,7 +163,8 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
                            event->touch[1].x, event->touch[1].y);
     switch_pad_scroll_touch(&scroll, pads && event->touch[0].active, pads && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
-    use_motion(event, with_sc2);
+    use_motion(event, with_sc2, switch_back_center(&back, buttons));
+    switch_center_pose(&center, live.pose);
     return true;
 }
 
@@ -287,6 +295,7 @@ static bool setup_received(uint8_t slot, const uint8_t* report, uint16_t len)
     switch_setup_command_t command = setup_channel_received(report, len, &back);
     if (command == SWITCH_SETUP_NONE) return false;
     asked[slot] = command;
+    if (command == SWITCH_SETUP_CENTER) switch_center_ask(&center);
     uint8_t now_off = back.off & ~before;
     if (now_off & SWITCH_OFF_GYRO) {
         joycon2_motion_hold(&halves[HUB_SLOT_RIGHT].joycon.motion);

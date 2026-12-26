@@ -20,7 +20,7 @@ void switch_back_load(switch_back_t* b, const uint8_t stored[SWITCH_BACK_STORED_
     uint32_t packed = stored[0] | (uint32_t)stored[1] << 8 | (uint32_t)stored[2] << 16;
     for (int i = 0; i < SWITCH_BACK_COUNT; i++) {
         uint8_t job = (packed >> (i * JOB_BITS)) & ((1u << JOB_BITS) - 1);
-        b->job[i] = job <= JOB_COUNT ? job : 0;
+        b->job[i] = job <= JOB_COUNT || job == SWITCH_BACK_CENTER ? job : 0;
     }
     uint32_t off = packed >> OFF_SHIFT;
     b->off = off <= OFF_MASK ? (uint8_t)off : 0;
@@ -59,7 +59,15 @@ uint32_t switch_back_apply(const switch_back_t* b, uint32_t buttons)
     buttons &= ~b->hidden;
     uint32_t out = buttons & ~(uint32_t)BACK_MASK;
     for (int i = 0; i < SWITCH_BACK_COUNT; i++) {
-        if ((buttons & back[i]) && b->job[i]) out |= 1u << (b->job[i] - 1);
+        if ((buttons & back[i]) && b->job[i] && b->job[i] <= JOB_COUNT) out |= 1u << (b->job[i] - 1);
     }
     return out;
+}
+
+bool switch_back_center(const switch_back_t* b, uint32_t buttons)
+{
+    for (int i = 0; i < SWITCH_BACK_COUNT; i++) {
+        if ((buttons & ~b->hidden & back[i]) && b->job[i] == SWITCH_BACK_CENTER) return true;
+    }
+    return false;
 }
