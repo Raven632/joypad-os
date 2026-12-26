@@ -23,6 +23,17 @@ static volatile uint32_t ep0_in[HUB_SLOTS][HUB_PACKET / 4];
 static volatile uint32_t ep0_out[HUB_SLOTS][HUB_PACKET / 4];
 static uint8_t setup_seen[HUB_SLOTS];                         // core 0: the SETUP it is answering
 
+// The controller remembers the number (DATA0, DATA1) of the last packet it has taken for an endpoint.
+// If it has no buffer and the same number comes, it is a repeat: it confirms and drops it. But it
+// does not know that we are two halves, and so one half's packet looks like a repeat of the other
+// one's: a command is lost, and the host waits for the reply in vain. So the next buffer has to be
+// there before core 0 has looked at the last packet: EP1 OUT and EP2 OUT have several, which take
+// turns. The even ones are for DATA0. This is what core 0 has given back, 0 = it has not yet.
+#define FROM_HOST(channel) ((channel) == HUB_EP1_OUT || (channel) == HUB_EP2_OUT)
+#define OUT_PIPE(channel)  ((channel) / 2 - 1)
+static volatile uint32_t receive[HUB_SLOTS][2][HUB_PLACES];
+static volatile uint32_t receive_control[HUB_SLOTS][2][HUB_PLACES];  // the control words that go with them
+
 // Written as whole words, that is faster
 typedef struct {
     uint32_t what;      // type, slot, channel, number of the SETUP: a byte each
@@ -72,11 +83,18 @@ volatile hub_sie_stats_t hub_sie_stats;
 
 #define PIPES (HUB_CHANNELS - HUB_EP1_IN)
 
-// EP1 and EP2 of each half have buffers of their own, so only EP0 has to be copied
-HUB_INLINE uint32_t data_at(uint32_t slot, uint32_t channel)
+// EP1 and EP2 of each half have buffers of their own, so only EP0 has to be copied. For data from
+// the host there are several places.
+static uint32_t data_at(uint32_t slot, uint32_t channel, uint32_t place)
 {
     if (slot == HUB_SLOT_HUB) return AT_DATA;
-    return AT_DATA + (1 + (slot - 1) * PIPES + channel - HUB_EP1_IN) * (HUB_PACKET / 4);
+    return AT_DATA + (1 + ((slot - 1) * PIPES + channel - HUB_EP1_IN) * HUB_PLACES + place) * (HUB_PACKET / 4);
+}
+
+static uint32_t control_word(uint32_t slot, uint32_t channel, uint32_t place)
+{
+    uint32_t kind = channel < HUB_EP2_IN ? 3 : 2;  // interrupt, bulk
+    return EP_CTRL_ENABLE_BITS | EP_CTRL_INTERRUPT_PER_BUFFER | kind << EP_CTRL_BUFFER_TYPE_LSB | data_at(slot, channel, place) * 4;
 }
 
 #define AVAILABLE USB_BUF_CTRL_AVAIL
@@ -131,6 +149,8 @@ static uint32_t given_change;        // the hub's
 static uint32_t switched_at;
 static uint32_t came_in[HUB_CHANNELS];
 static uint8_t  setup_number[HUB_SLOTS];
+static uint32_t place[HUB_SLOTS][2]; // which one of receive[] is next
+static bool     missing;             // one that is next was not there
 
 // What the controller has finished, but core 0 does not know yet
 typedef struct {
@@ -176,6 +196,21 @@ HUB_INLINE uint32_t next_buffer(uint32_t slot, uint32_t channel)
     return word & 0xFFFF;
 }
 
+HUB_INLINE void next_receive(uint32_t slot, uint32_t n)
+{
+    uint32_t pipe = OUT_PIPE(n), at = place[slot][pipe], word = receive[slot][pipe][at];
+    if (word) control_out[slot][n - HUB_EP1_IN] = receive_control[slot][pipe][at];
+    else missing = true;
+    wanted[slot][n] = word;
+}
+
+HUB_INLINE void start_receive(uint32_t slot, uint32_t pipe)
+{
+    for (uint32_t i = 0; i < HUB_PLACES; i++) receive[slot][pipe][i] = 0;
+    place[slot][pipe] = 0;
+    missing = true;
+}
+
 HUB_INLINE void copy_ep0(uint32_t slot, uint32_t word)
 {
     volatile uint32_t* to = hw_memory() + AT_EP0;
@@ -183,20 +218,25 @@ HUB_INLINE void copy_ep0(uint32_t slot, uint32_t word)
     for (uint32_t words = ((word & USB_BUF_CTRL_LEN_MASK) + 3) / 4; words; words--) *to++ = *from++;
 }
 
-// A SETUP has come: whatever was the answer to the one before must not go out any more
-HUB_INLINE void note_setup(uint32_t slot)
+// The host asks for something new: the answer to what it wanted before must not go out any more
+HUB_INLINE void forget_answer(uint32_t slot)
 {
-    volatile uint32_t* memory = hw_memory();
     if (slot == active) {
-        memory[AT_BUFFER + HUB_EP0_IN] = 0;
-        memory[AT_BUFFER + HUB_EP0_OUT] = 0;
+        hw_memory()[AT_BUFFER + HUB_EP0_IN] = 0;
+        hw_memory()[AT_BUFFER + HUB_EP0_OUT] = 0;
         given[HUB_EP0_IN] = given[HUB_EP0_OUT] = 0;
     }
-    hw_clear_status(USB_SIE_STATUS_SETUP_REC_BITS);
     setup_number[slot]++;
+}
+
+// A SETUP has come. Usually its token has been seen and the old answer is gone already
+HUB_INLINE void note_setup(uint32_t slot)
+{
+    forget_answer(slot);
+    hw_clear_status(USB_SIE_STATUS_SETUP_REC_BITS);
     setup_slot = slot;
     count(setups[slot]);
-    trace('S', slot, memory[AT_SETUP + 1]);
+    trace('S', slot, hw_memory()[AT_SETUP + 1]);
 }
 
 // The host knows that its SET_ADDRESS was accepted: from now on it uses the new address
@@ -240,8 +280,16 @@ HUB_INLINE void note(uint32_t pending, uint32_t done, uint32_t ep0_slot, uint32_
                 }
             }
             trace('D', slot << 8 | n, len);
-            if (!wanted[slot][n]) continue;
-            wanted[slot][n] = 0;
+            if (!(wanted[slot][n] & AVAILABLE)) continue;
+            if (FROM_HOST(n)) {
+                uint32_t at = place[slot][OUT_PIPE(n)];
+                len |= at << 16;
+                receive[slot][OUT_PIPE(n)][at] = 0;
+                place[slot][OUT_PIPE(n)] = (at + 1) % HUB_PLACES;
+                next_receive(slot, n);
+            } else {
+                wanted[slot][n] = 0;
+            }
             if (n == HUB_EP0_IN && promise) keep_promise(slot);
             if (finished_count == MOST_FINISHED) {
                 failed = true;
@@ -254,13 +302,6 @@ HUB_INLINE void note(uint32_t pending, uint32_t done, uint32_t ep0_slot, uint32_
         } while (done);
     }
     if (pending & USB_INTS_SETUP_REQ_BITS) note_setup(ep0_slot);
-}
-
-// All that is urgent between two packets. Finished buffers can wait for the next token or
-// frame: looking at them here would take so long that the next token could be missed.
-HUB_INLINE void notice(void)
-{
-    if (hw_pending() & USB_INTS_SETUP_REQ_BITS) note_setup(active);
 }
 
 // Tells core 0 about it
@@ -355,6 +396,7 @@ static void HUB_RAM(take_back)(uint32_t from, uint32_t to)
 static void HUB_RAM(empty)(uint32_t slot, uint32_t first)
 {
     for (uint32_t n = first; n < HUB_CHANNELS; n++) wanted[slot][n] = 0;
+    for (uint32_t pipe = 0; pipe < 2; pipe++) start_receive(slot, pipe);
     if (slot == active && first == 0) take_back(0, HUB_EP1_IN);
     if (slot == pipes_of) {
         take_back(HUB_EP1_IN, HUB_CHANNELS);
@@ -372,6 +414,7 @@ static void HUB_RAM(follow_order)(uint32_t what)
         uint32_t slot = (what >> 20) & 3, channel = (what >> 16) & 7;
         order_result = wanted[slot][channel] & AVAILABLE;
         wanted[slot][channel] = 0;
+        if (FROM_HOST(channel)) start_receive(slot, OUT_PIPE(channel));
         if (slot == HUB_SLOT_HUB) {
             hw_memory()[AT_BUFFER + HUB_BUFFER] = 0;
             given_change = 0;
@@ -431,7 +474,7 @@ static void HUB_RAM(bus_reset)(void)
 #define COPY_WORK  12  // for each word of EP0
 static void HUB_RAM(serve)(uint32_t most)
 {
-    uint32_t began = hw_cycles();
+    uint32_t began = hw_cycles(), news = hub_sie_work;
     hub_sie_work = 0;
     hw_barrier();
     uint32_t pending = hw_pending();
@@ -450,6 +493,13 @@ static void HUB_RAM(serve)(uint32_t most)
     }
     uint32_t what = order;
     if (what) follow_order(what);
+    if (missing && news) {
+        missing = false;
+        for (uint32_t slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
+            if (!wanted[slot][HUB_EP1_OUT]) next_receive(slot, HUB_EP1_OUT);
+            if (!wanted[slot][HUB_EP2_OUT]) next_receive(slot, HUB_EP2_OUT);
+        }
+    }
 
     for (uint32_t n = 0; n < HUB_CHANNELS; n++) {
         uint32_t slot = n < HUB_EP1_IN ? active : pipes_of;
@@ -463,8 +513,9 @@ static void HUB_RAM(serve)(uint32_t most)
             return;
         }
         if (n == HUB_EP0_IN && (word & AVAILABLE)) copy_ep0(slot, word);
-        if (n < HUB_EP1_IN) trace('G', slot << 8 | n, word);
+        if (n < HUB_EP1_IN || n == HUB_EP2_OUT) trace('G', slot << 8 | n, word);
         if (n < HUB_EP1_IN) allow_stall(word, 0);
+        if (FROM_HOST(n)) hw_memory()[AT_CONTROL + n - HUB_EP1_IN] = control_out[slot][n - HUB_EP1_IN];
         give(n, word);
         given[n] = word;
     }
@@ -494,13 +545,16 @@ HUB_INLINE void token(uint32_t found, uint32_t read_at)
 #endif
         return;
     }
-    if (found >> levels == HUB_WIRE_SETUP) count(setup_tokens[slot]);
+    bool setup = found >> levels == HUB_WIRE_SETUP;
+    if (setup) count(setup_tokens[slot]);
     uint32_t ep0_slot = active, pipe_slot = pipes_of;
     if (slot == ep0_slot) {
         uint32_t pending = hw_pending() & (USB_INTS_BUFF_STATUS_BITS | USB_INTS_SETUP_REQ_BITS);
         if (slot == HUB_SLOT_HUB || slot == pipe_slot) {
+            trace('E', hw_memory()[AT_BUFFER + HUB_EP2_OUT], hw_errors());
             // After a SETUP the old answer must not go out any more
             if (pending) note(pending, hw_buffers_done(), active, pipes_of);
+            if (setup) forget_answer(slot);
             trace('T', slot << 16 | found, hw_cycles() - read_at);
             hub_sie_stats.tokens[slot]++;
             if (slot == HUB_SLOT_HUB) hub_asked();
@@ -529,6 +583,9 @@ HUB_INLINE void token(uint32_t found, uint32_t read_at)
         if (pending) note(pending, hw_buffers_done(), ep0_slot, pipe_slot);
         fill_ep0();
     }
+    if (setup) forget_answer(slot);
+    trace('E', came_in[HUB_EP2_OUT], hw_errors());
+    trace('L', slot << 8 | HUB_EP2_OUT, given[HUB_EP2_OUT]);
     uint32_t took = switched_at - read_at, left = (TOKEN_LEVELS - levels) * HUB_CYCLES_PER_LEVEL;
     trace('B', slot << 16 | found, took);
     trace('H', hw_memory()[AT_BUFFER + HUB_EP0_OUT], hw_memory()[AT_BUFFER + HUB_EP0_IN]);
@@ -703,7 +760,10 @@ static uint32_t HUB_RAM(try_phases)(uint32_t phase, uint32_t found)
     hub_sie_stats.last_phase = (uint8_t)last;
     hub_sie_stats.phase = (uint8_t)((first + last) / 2);
     ready = true;
-    usb_hw->inte = HW_URGENT;  // from now on tokens are seen in time, finished buffers wait for them
+    // From now on tokens are seen in time, and all the rest waits for the next one or for the next
+    // frame. A SETUP too: the controller reports it so late that looking at it between two packets
+    // has made us miss the second one, once in nine times.
+    usb_hw->inte = HW_URGENT;
     return hub_sie_stats.phase;
 }
 
@@ -711,7 +771,6 @@ static uint32_t HUB_RAM(try_phases)(uint32_t phase, uint32_t found)
 #define FRAME_REST       (17 * HUB_CYCLES_PER_LEVEL)
 // So late in a pause and a sync pattern the reader can still begin
 #define STILL_IN_TIME    (5 * HUB_CYCLES_PER_LEVEL)
-#define LONG_EVENTS      (USB_INTS_BUS_RESET_BITS | USB_INTS_DEV_SUSPEND_BITS | USB_INTS_DEV_RESUME_FROM_HOST_BITS)
 
 void HUB_RAM(hub_sie_core1)(void)
 {
@@ -752,13 +811,9 @@ void HUB_RAM(hub_sie_core1)(void)
             if (passed > 33 * HUB_CYCLES_PER_LEVEL) hub_sie_stats.overtime++;
         } else if (found == FOUND_WORK) {
             uint32_t began = hw_cycles();
-            if (hw_pending() & LONG_EVENTS) quiet = true;
-            if (quiet) serve(EVERYTHING);
-            else notice();
-            uint32_t took = hw_cycles() - began;
-            if (!quiet && took > hub_sie_stats.longest_work) hub_sie_stats.longest_work = took;
-            between = took < STILL_IN_TIME;
-            if (!between && !quiet) hub_sie_stats.blind++;
+            quiet = true;
+            serve(EVERYTHING);
+            between = hw_cycles() - began < STILL_IN_TIME;
         } else if (found == (FOUND_OTHER | HUB_WIRE_SOF)) {
             quiet = false;
             trace('F', busy, hub_sie_work);
@@ -814,7 +869,7 @@ void hub_sie_init(void)
     usb_hw->main_ctrl = USB_MAIN_CTRL_CONTROLLER_EN_BITS;
     usb_hw->sie_ctrl = USB_SIE_CTRL_EP0_INT_1BUF_BITS;
     // No interrupt is taken: core 1 looks at the flags. These end its waiting for a packet.
-    usb_hw->inte = HW_URGENT | USB_INTS_BUFF_STATUS_BITS;
+    usb_hw->inte = HW_ALL;
 }
 
 void hub_sie_connect(void)
@@ -881,7 +936,7 @@ static void copy_in(volatile uint32_t* to, const uint8_t* from, uint32_t len)
 void hub_sie_send(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len, bool data1)
 {
     if (len > HUB_PACKET) len = HUB_PACKET;
-    copy_in(channel == HUB_EP0_IN ? ep0_in[slot] : hw_memory() + data_at(slot, channel), data, len);
+    copy_in(channel == HUB_EP0_IN ? ep0_in[slot] : hw_memory() + data_at(slot, channel, 0), data, len);
     hand_over(slot, channel, USB_BUF_CTRL_FULL | USB_BUF_CTRL_LAST | USB_BUF_CTRL_SEL | AVAILABLE | len |
                              (data1 ? USB_BUF_CTRL_DATA1_PID : USB_BUF_CTRL_DATA0_PID));
 }
@@ -890,6 +945,15 @@ void hub_sie_receive(uint8_t slot, uint8_t channel, uint16_t len, bool data1)
 {
     hand_over(slot, channel, USB_BUF_CTRL_LAST | USB_BUF_CTRL_SEL | AVAILABLE | len |
                              (data1 ? USB_BUF_CTRL_DATA1_PID : USB_BUF_CTRL_DATA0_PID));
+}
+
+void hub_sie_receive_at(uint8_t slot, uint8_t channel, uint8_t at)
+{
+    hw_barrier();
+    receive[slot][OUT_PIPE(channel)][at] = USB_BUF_CTRL_LAST | USB_BUF_CTRL_SEL | AVAILABLE | HUB_PACKET |
+                                           (at & 1 ? USB_BUF_CTRL_DATA1_PID : USB_BUF_CTRL_DATA0_PID);
+    hw_barrier();
+    hub_sie_work = 1;
 }
 
 void hub_sie_stall(uint8_t slot)
@@ -913,10 +977,11 @@ void hub_sie_halt(uint8_t slot, uint8_t channel)
 void hub_sie_open(uint8_t slot, bool open)
 {
     for (uint32_t i = 0; i < PIPES; i++) {
-        uint32_t channel = HUB_EP1_IN + i;
-        uint32_t kind = channel < HUB_EP2_IN ? 3 : 2;  // interrupt, bulk
-        control_out[slot][i] = !open ? 0 : EP_CTRL_ENABLE_BITS | EP_CTRL_INTERRUPT_PER_BUFFER |
-                                           kind << EP_CTRL_BUFFER_TYPE_LSB | data_at(slot, channel) * 4;
+        control_out[slot][i] = open ? control_word(slot, HUB_EP1_IN + i, 0) : 0;
+    }
+    for (uint8_t at = 0; at < HUB_PLACES; at++) {
+        receive_control[slot][0][at] = control_word(slot, HUB_EP1_OUT, at);
+        receive_control[slot][1][at] = control_word(slot, HUB_EP2_OUT, at);
     }
     give_order(ORDER_PIPES(1u << slot));
     // Nobody else uses this one, so it needs no switching
@@ -952,6 +1017,7 @@ bool hub_sie_event(hub_event_t* event)
     event->slot = (uint8_t)(what >> 8);
     event->channel = (uint8_t)(what >> 16);
     event->len = (uint16_t)e->len;
+    event->place = (uint8_t)(e->len >> 16);
     event->data = (const uint8_t*)data;
     if (event->type == HUB_EVENT_SETUP) {
         data[0] = e->setup[0];
@@ -960,7 +1026,7 @@ bool hub_sie_event(hub_event_t* event)
         if ((promise >> 8 & 0xFF) == event->slot) promise = 0;  // the host has begun something else
     } else if (event->type == HUB_EVENT_DONE && (event->channel & 1)) {
         const volatile uint32_t* from = event->channel == HUB_EP0_OUT ? ep0_out[event->slot]
-                                                                      : hw_memory() + data_at(event->slot, event->channel);
+                                                                      : hw_memory() + data_at(event->slot, event->channel, event->place);
         for (uint32_t i = 0; i < (event->len + 3u) / 4; i++) data[i] = from[i];
     }
     hw_barrier();

@@ -96,11 +96,8 @@ static void pipe_next(uint8_t slot, uint8_t channel)
 
 static void pipe_receive(uint8_t slot, uint8_t channel)
 {
-    pipe_t* p = &devices[slot].pipe[channel];
-    p->busy = true;
-    bool data1 = p->data1;
-    p->data1 = !data1;
-    hub_sie_receive(slot, channel, HUB_PACKET, data1);
+    devices[slot].pipe[channel].busy = true;
+    for (uint8_t place = 0; place < HUB_PLACES; place++) hub_sie_receive_at(slot, channel, place);
 }
 
 static bool is_out(uint8_t channel)
@@ -131,14 +128,13 @@ bool hub_usb_send(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t l
     return true;
 }
 
-static void pipe_done(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len)
+static void pipe_done(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len, uint8_t place)
 {
     pipe_t* p = &devices[slot].pipe[channel];
     if (!devices[slot].configuration || !p->busy) return;
     if (is_out(channel)) {
-        p->busy = false;
         hub_usb_received_cb(slot, channel, data, len);
-        if (devices[slot].configuration && !p->busy && !p->halted) pipe_receive(slot, channel);
+        if (p->busy) hub_sie_receive_at(slot, channel, place);
         return;
     }
     p->at = (uint16_t)(p->at + p->packet);
@@ -154,7 +150,7 @@ static void pipe_restart(uint8_t slot, uint8_t channel)
     p->halted = false;
     p->data1 = false;
     if (is_out(channel)) {
-        if (waited || !p->busy) pipe_receive(slot, channel);
+        pipe_receive(slot, channel);
     } else if (waited) {
         pipe_next(slot, channel);
     }
@@ -474,9 +470,6 @@ static bool hid_request(uint8_t slot)
 static void setup(uint8_t slot, const uint8_t* data)
 {
     control_t* c = &devices[slot].control;
-#ifdef CONFIG_JOYCON2_PAIR_TRACE
-    if (slot != HUB_SLOT_HUB && (c->stage == STAGE_IN || c->stage == STAGE_OUT)) hub_sie_trace_stop = true;  // the host has given up
-#endif
     memset(c, 0, sizeof(*c));
     c->type = data[0];
     c->request = data[1];
@@ -600,7 +593,7 @@ void hub_usb_event(const hub_event_t* event, uint32_t now_us)
         case HUB_EVENT_DONE:
             suspended = false;  // the same for the one who only fetches reports
             if (event->channel < HUB_EP1_IN) control_done(event->slot, event->channel, event->data, event->len);
-            else pipe_done(event->slot, event->channel, event->data, event->len);
+            else pipe_done(event->slot, event->channel, event->data, event->len, event->place);
             break;
         case HUB_EVENT_SUSPEND:
             suspended = true;

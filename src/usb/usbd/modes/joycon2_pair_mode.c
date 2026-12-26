@@ -484,6 +484,14 @@ static void pair_task(void)
 #endif
 
     uint32_t now_us = platform_time_us();
+#ifdef CONFIG_JOYCON2_PAIR_TRACE
+    // The second packet of a command comes at once. If not, the last steps of core 1 are worth reading
+    static uint32_t begun_us[HUB_SLOTS];
+    for (uint8_t slot = HUB_SLOT_RIGHT; slot <= HUB_SLOT_LEFT; slot++) {
+        if (!halves[slot].pipe.have) begun_us[slot] = now_us;
+        else if (now_us - begun_us[slot] > 4000) hub_sie_trace_stop = true;
+    }
+#endif
     hub_event_t event;
     for (int i = 0; i < MOST_EVENTS && hub_sie_event(&event); i++) hub_usb_event(&event, now_us);
     hub_usb_task(now_us);
@@ -546,6 +554,24 @@ bool hub_usb_accept_cb(uint8_t slot, uint8_t request)
 
 static const char* text_of(uint8_t slot, uint8_t index)
 {
+#ifdef CONFIG_JOYCON2_PAIR_TRACE
+    static char box[64];
+    static uint32_t page;
+    if (index == 0xDF) hub_sie_trace_stop = false;
+    if (index >= 0x20 && index < 0x20 + HUB_TRACE / 32) {  // which page to read, 0xDF goes on
+        hub_sie_trace_stop = true;
+        page = index - 0x20u;
+        return "page";
+    }
+    if (index >= 0xB0 && index < 0xC0) {  // two lines of it, the oldest first
+        uint32_t at = hub_sie_trace_at + page * 32 + 2 * (index - 0xB0u);
+        const volatile hub_sie_trace_t* a = &hub_sie_trace[at % HUB_TRACE];
+        const volatile hub_sie_trace_t* b = &hub_sie_trace[(at + 1) % HUB_TRACE];
+        snprintf(box, sizeof(box), "%c%08lx%08lx%08lx%c%08lx%08lx%08lx", (char)a->letter, (unsigned long)a->time, (unsigned long)a->a,
+                 (unsigned long)a->b, (char)b->letter, (unsigned long)b->time, (unsigned long)b->a, (unsigned long)b->b);
+        return box;
+    }
+#endif
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     if (index == 0xE1) reset_usb_boot(0, 0);
     if (index == 0xE6) leave_once = true;
@@ -575,28 +601,11 @@ static const char* text_of(uint8_t slot, uint8_t index)
     const volatile hub_sie_stats_t* s = &hub_sie_stats;
     static char text[64];
     if (index == 0xE0) {
-        snprintf(text, sizeof(text), "%sp%u:%u-%u a%u sw%lu tight%lu late%lu max%lu blind%lu,%lu", hub_sie_failed() ? "FAILED " : "",
+        snprintf(text, sizeof(text), "%sp%u:%u-%u a%u sw%lu tight%lu late%lu max%lu blind%lu", hub_sie_failed() ? "FAILED " : "",
                  s->phase, s->first_phase, s->last_phase, s->levels, (unsigned long)s->switches, (unsigned long)s->tight,
-                 (unsigned long)s->late, (unsigned long)s->slowest, (unsigned long)s->blind, (unsigned long)s->longest_work);
+                 (unsigned long)s->late, (unsigned long)s->slowest, (unsigned long)s->blind);
         return text;
     }
-#ifdef CONFIG_JOYCON2_PAIR_TRACE
-    static uint32_t page;
-    if (index == 0xDF) hub_sie_trace_stop = false;
-    if (index >= 0xA0 && index < 0xA0 + HUB_TRACE / 32) {  // which page to read, 0xDF goes on
-        hub_sie_trace_stop = true;
-        page = index - 0xA0u;
-        return "page";
-    }
-    if (index >= 0xB0 && index < 0xC0) {  // two lines of it, the oldest first
-        uint32_t at = hub_sie_trace_at + page * 32 + 2 * (index - 0xB0u);
-        const volatile hub_sie_trace_t* a = &hub_sie_trace[at % HUB_TRACE];
-        const volatile hub_sie_trace_t* b = &hub_sie_trace[(at + 1) % HUB_TRACE];
-        snprintf(text, sizeof(text), "%c%08lx%08lx%08lx%c%08lx%08lx%08lx", (char)a->letter, (unsigned long)a->time, (unsigned long)a->a,
-                 (unsigned long)a->b, (char)b->letter, (unsigned long)b->time, (unsigned long)b->a, (unsigned long)b->b);
-        return text;
-    }
-#endif
     if (index == 0xDE) {
         snprintf(text, sizeof(text), "pause%lu,%lu ?after%lu,%lu,%lu,%lu", (unsigned long)s->pauses, (unsigned long)(s->longest_pause / HUB_CLOCK_KHZ),
                  (unsigned long)s->unknown_after[0], (unsigned long)s->unknown_after[1], (unsigned long)s->unknown_after[2],

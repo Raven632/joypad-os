@@ -36,6 +36,7 @@ typedef struct {
     hub_event_type_t type;
     uint8_t slot, channel;  // of SETUP (without channel) and DONE
     uint16_t len;
+    uint8_t place;          // of DONE with data from the host: where they were
     const uint8_t* data;    // what came in, valid until the next event
 } hub_event_t;
 
@@ -52,7 +53,11 @@ bool hub_sie_event(hub_event_t* event);
 
 // One packet. DONE follows, unless the host starts a new control transfer (EP0) or resets.
 void hub_sie_send(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len, bool data1);
-void hub_sie_receive(uint8_t slot, uint8_t channel, uint16_t len, bool data1);
+void hub_sie_receive(uint8_t slot, uint8_t channel, uint16_t len, bool data1);  // EP0
+// EP1 OUT and EP2 OUT have several places that the host fills in turn. After hub_sie_open() and
+// hub_sie_cancel() give all of them, and each one again after its DONE.
+#define HUB_PLACES 4
+void hub_sie_receive_at(uint8_t slot, uint8_t channel, uint8_t place);
 void hub_sie_stall(uint8_t slot);                      // EP0, until the next SETUP
 void hub_sie_halt(uint8_t slot, uint8_t channel);      // the others, until hub_sie_cancel()
 bool hub_sie_cancel(uint8_t slot, uint8_t channel);    // false = there was nothing to cancel
@@ -75,8 +80,7 @@ typedef struct {
     uint32_t switches;
     uint32_t tight, late;    // switched when the token was nearly over, or could already be over
     uint32_t slowest;        // clock cycles from the last level read to the finished switch
-    uint32_t longest_work;   // clock cycles between two packets, should be less than 100
-    uint32_t blind;          // it was more
+    uint32_t blind;          // the work of a frame took too long to see the next packet
     uint32_t longest_token;  // clock cycles from the address to the end of all work after it
     uint32_t overtime;       // the shortest answer could be over by then
     uint32_t longest_frame;  // clock cycles since the kind of a frame packet, less than 480
@@ -90,7 +94,7 @@ typedef struct {
     uint32_t longest_pause;  // between two of these questions
     uint32_t pauses;         // longer than 12 ms
     // Only counted with CONFIG_JOYCON2_PAIR_TRIAL:
-    uint32_t unknown_after[4];  // what was read before: a token, a frame, nothing (a SETUP was noted), others
+    uint32_t unknown_after[4];  // what was read before: a token, a frame, nothing, others
     uint32_t setup_tokens[HUB_SLOTS], setups[HUB_SLOTS];  // announced, and really received
     uint32_t nobody;         // tokens whose levels are nobody's
     uint32_t nobody_found;   // the last one: kind and levels
@@ -102,7 +106,7 @@ typedef struct {
 extern volatile hub_sie_stats_t hub_sie_stats;
 
 #ifdef CONFIG_JOYCON2_PAIR_TRACE
-#define HUB_TRACE 512
+#define HUB_TRACE 4096
 typedef struct {
     uint32_t time, letter, a, b;
 } hub_sie_trace_t;

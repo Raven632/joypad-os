@@ -29,8 +29,19 @@ HUB_INLINE uint32_t hw_cycles(void) { return sio_hw->mtime; }
 HUB_INLINE void hw_barrier(void) { __dmb(); }
 
 // The raw flags: usb_hw->inte only says which of them end the waiting for a packet
-#define HW_URGENT (USB_INTS_SETUP_REQ_BITS | USB_INTS_BUS_RESET_BITS | USB_INTS_DEV_SUSPEND_BITS | USB_INTS_DEV_RESUME_FROM_HOST_BITS)
-HUB_INLINE uint32_t hw_pending(void) { return usb_hw->intr & (HW_URGENT | USB_INTS_BUFF_STATUS_BITS); }
+#define HW_URGENT (USB_INTS_BUS_RESET_BITS | USB_INTS_DEV_SUSPEND_BITS | USB_INTS_DEV_RESUME_FROM_HOST_BITS)
+#define HW_ALL    (HW_URGENT | USB_INTS_SETUP_REQ_BITS | USB_INTS_BUFF_STATUS_BITS)
+HUB_INLINE uint32_t hw_pending(void) { return usb_hw->intr & HW_ALL; }
+#ifdef CONFIG_JOYCON2_PAIR_TRACE
+// What went wrong since the last look: the upper flags of sie_status, below them those of the OUT endpoints
+HUB_INLINE uint32_t hw_errors(void)
+{
+    uint32_t status = usb_hw->sie_status & 0xFF800000u, out = usb_hw->ep_rx_error & 0x3Fu;
+    hw_clear_alias(usb_hw)->sie_status = status;
+    usb_hw->ep_rx_error = out;
+    return status | out;
+}
+#endif
 HUB_INLINE uint32_t hw_buffers_done(void) { return usb_hw->buf_status; }
 HUB_INLINE void hw_clear_buffers_done(uint32_t bits) { hw_clear_alias(usb_hw)->buf_status = bits; }
 HUB_INLINE void hw_clear_status(uint32_t bits) { hw_clear_alias(usb_hw)->sie_status = bits; }
