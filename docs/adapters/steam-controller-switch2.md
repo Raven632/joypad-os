@@ -21,7 +21,8 @@ The ready firmware, a short guide and the place for questions:
 | Changing between the two (`JOYCON2_PAIR_SWAP`) | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Back buttons that repeat another one | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Switching gyro, vibration or trackpad off | at a PC, on a Switch 2 not yet | not tried on hardware yet |
-| Settings from a page in a browser | at a PC | not tried on hardware yet |
+| Settings from a page in a browser | at a PC | at a PC |
+| Gyro reset with a back button or from the page | not tried on hardware yet | at a PC, on a Switch 2 not yet |
 | Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Waking the console | not known yet | does not work on a Switch 2 |
 
@@ -57,7 +58,8 @@ can also put the gyroscope straight: a short press turns back to the center, and
 stays where it is, so that one can sit down in another way. It also shows
 the battery of the controller and, live, what is pressed on it, how it is held and what the console gets out of that.
 Each mode is another USB device, so the browser asks once for each. The page is a part of
-[steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2) and needs WebHID, which
+[steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2), opens at
+https://raven632.github.io/steam-controller-switch2/ and needs WebHID, which
 Chrome and Edge have on a computer. The reports it uses are in
 `src/usb/usbd/switch_pro/switch_setup.h`. The board saves at once and uses the same settings in both modes.
 
