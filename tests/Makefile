@@ -24,6 +24,7 @@ $(BUILD)/test_switch_pad_camera: test_switch_pad_camera.c $(PRO)/switch_pad_came
 $(BUILD)/test_switch_pad_scroll: test_switch_pad_scroll.c $(PRO)/switch_pad_scroll.c
 $(BUILD)/test_switch_back: test_switch_back.c $(PRO)/switch_back.c
 $(BUILD)/test_switch_setup: test_switch_setup.c
+$(BUILD)/test_switch_setup: CFLAGS += -Wno-unused-parameter  # input_event.h
 $(BUILD)/test_switch_pad_mouse: test_switch_pad_mouse.c $(JOY)/switch_pad_mouse.c
 $(BUILD)/test_joycon2: test_joycon2.c $(JOY)/joycon2_proto.c $(JOY)/joycon2_motion.c $(JOY)/joycon2_rumble.c $(PRO)/switch_motion.c
 $(BUILD)/test_joycon2_motion: test_joycon2_motion.c $(JOY)/joycon2_motion.c $(PRO)/switch_motion.c

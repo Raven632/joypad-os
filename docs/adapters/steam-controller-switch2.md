@@ -21,7 +21,7 @@ The ready firmware, a short guide and the place for questions:
 | Changing between the two (`JOYCON2_PAIR_SWAP`) | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Back buttons that repeat another one | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Switching gyro, vibration or trackpad off | at a PC, on a Switch 2 not yet | not tried on hardware yet |
-| Settings from a page in a browser | at a PC | has none, but uses the same ones |
+| Settings from a page in a browser | at a PC | not tried on hardware yet |
 | Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Waking the console | not known yet | does not work on a Switch 2 |
 
@@ -51,9 +51,10 @@ buttons have to be held for a whole second:
 L4 has to be down before "..." is pressed. When Steam is pressed first and the console is awake, it
 takes that for a press of Home and may open its menu.
 
-Everything else is chosen on a page in a browser, with the board at a PC and in the pair mode: gyro,
-vibration and the right trackpad on or off, what each back button repeats, the tunes and how loud they
-are. It also shows the battery of the controller. The page is a part of
+Everything else is chosen on a page in a browser, with the board at a PC: gyro, vibration and the
+right trackpad on or off, what each back button repeats, the tunes and how loud they are. It also shows
+the battery of the controller and, live, what is pressed on it and what the console gets out of that.
+Each mode is another USB device, so the browser asks once for each. The page is a part of
 [steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2) and needs WebHID, which
 Chrome and Edge have on a computer. The reports it uses are in
 `src/usb/usbd/switch_pro/switch_setup.h`. The board saves at once and uses the same settings in both modes.

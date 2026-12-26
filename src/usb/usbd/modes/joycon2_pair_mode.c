@@ -16,7 +16,7 @@
 #include "switch_pro/switch_pro_proto.h"
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_back.h"
-#include "switch_pro/switch_setup.h"
+#include "setup_channel.h"
 #include "switch_pro/switch_wake.h"
 #include "platform/platform.h"
 #include "core/buttons.h"
@@ -45,6 +45,7 @@ static uint8_t  stick_x[HUB_SLOTS], stick_y[HUB_SLOTS];
 static switch_pad_mouse_t mouse;    // the right trackpad
 static switch_pad_scroll_t scroll;  // the left one steps through menus
 static switch_back_t back;          // the back buttons
+static switch_live_t live;          // for the page with the settings
 
 // A mouse on the table does not turn, so the gyroscope of the right half rests as long.
 // That must end soon after the finger has left the pad.
@@ -88,6 +89,7 @@ static void pair_init(void)
     joycon2_left_descriptors(left_device, left_report);
     memset(&mouse, 0, sizeof(mouse));
     memset(&scroll, 0, sizeof(scroll));
+    switch_live_init(&live);
     const flash_t* settings = flash_get_settings();
     switch_back_init(&back, settings ? settings->back_buttons : NULL);
     light = LIGHT_WAITING;
@@ -142,6 +144,7 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     (void)player_index;
     if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
+    switch_live_event(&live, event, buttons);
     with_sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
     stick_x[HUB_SLOT_LEFT] = profile_out->left_x;
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
@@ -276,84 +279,27 @@ static void lift_mouse(uint32_t now_us)
     if (stick_moved(HUB_SLOT_RIGHT) || now_us - mouse.used_us >= MOUSE_REST_US) mouse.in_use = false;
 }
 
-// ---- Settings from a PC. The Pro mode has the same ones, but cannot be asked.
+// Whether the report was for the settings and not from a console
 static switch_setup_command_t asked[HUB_SLOTS];  // waits for its answer
-
-static bool save_setup(flash_t* settings, const uint8_t* data)
-{
-    uint8_t* stored[] = { settings->back_buttons,
-#ifdef CONFIG_SC2_TUNES
-                          settings->tunes,
-#endif
-    };
-    bool changed = false;
-    for (unsigned i = 0; i < sizeof(stored) / sizeof(stored[0]); i++, data += 3) {
-        if (memcmp(stored[i], data, 3)) changed = true;
-        memcpy(stored[i], data, 3);
-    }
-    return changed;
-}
-
-static void use_setup(const flash_t* settings)
+static bool setup_received(uint8_t slot, const uint8_t* report, uint16_t len)
 {
     uint8_t before = back.off;
-    switch_back_load(&back, settings->back_buttons);
-#ifdef CONFIG_SC2_TUNES
-    sc2_tunes_load(settings->tunes);
-#endif
+    switch_setup_command_t command = setup_channel_received(report, len, &back);
+    if (command == SWITCH_SETUP_NONE) return false;
+    asked[slot] = command;
     uint8_t now_off = back.off & ~before;
     if (now_off & SWITCH_OFF_GYRO) {
         joycon2_motion_hold(&halves[HUB_SLOT_RIGHT].joycon.motion);
         joycon2_motion_hold(&halves[HUB_SLOT_LEFT].joycon.motion);
     }
     if (now_off & SWITCH_OFF_MOUSE) memset(&mouse, 0, sizeof(mouse));
-}
-
-// Whether the report was for the settings and not from a console
-static bool setup_received(uint8_t slot, const uint8_t* report, uint16_t len)
-{
-    const uint8_t* data;
-    switch_setup_command_t command = switch_setup_command(report, len, &data);
-    if (command == SWITCH_SETUP_NONE) return false;
-    flash_t* settings = flash_get_settings();
-    if (command == SWITCH_SETUP_SAVE && settings && save_setup(settings, data)) {
-        use_setup(settings);
-        flash_save_now(settings);  // the answer says that it is done
-    }
-#ifdef CONFIG_SC2_TUNES
-    if (command == SWITCH_SETUP_PLAY) sc2_tune_call((sc2_tune_id_t)data[0], sc2_tune_gain_of(data[1]), platform_time_ms());
-#endif
-    asked[slot] = command;
     return true;
 }
 
-static bool send_answer(uint8_t slot)
+// What a half says now. Takes the ways of the fingers with it.
+static uint32_t sent[HUB_SLOTS];
+static joycon2_input_t take_input(uint8_t slot, uint32_t now_us)
 {
-    if (asked[slot] == SWITCH_SETUP_NONE) return false;
-    switch_setup_t s = { 0 };
-    const flash_t* settings = flash_get_settings();
-    if (settings) memcpy(s.back, settings->back_buttons, sizeof(s.back));
-#ifdef CONFIG_SC2_TUNES
-    s.has |= SWITCH_SETUP_HAS_TUNES;
-    if (settings) memcpy(s.tunes, settings->tunes, sizeof(s.tunes));
-    sc2_battery_t battery = sc2_battery_now();
-    s.battery_state = battery.state;
-    s.battery_level = battery.level;
-#endif
-#ifdef CONFIG_JOYCON2_PAIR_SWAP
-    s.has |= SWITCH_SETUP_HAS_PRO;
-#endif
-    uint8_t report[SWITCH_SETUP_LEN];
-    switch_setup_answer(&s, asked[slot], report);
-    asked[slot] = SWITCH_SETUP_NONE;
-    hub_usb_send(slot, HUB_EP1_IN, report, sizeof(report));
-    return true;
-}
-
-static void send_report(uint8_t slot)
-{
-    if (!hub_usb_can_send(slot, HUB_EP1_IN) || send_answer(slot) || !halves[slot].joycon.reports_on) return;
-    uint32_t now_us = platform_time_us();
     joycon2_input_t now = { .buttons = buttons_now, .x = stick_x[slot], .y = stick_y[slot] };
     if (slot == HUB_SLOT_LEFT) {
         now.buttons = switch_pad_scroll_apply(&scroll, now_us, now.buttons);
@@ -362,7 +308,35 @@ static void send_report(uint8_t slot)
         now.on_surface = switch_pad_mouse_take(&mouse, now_us, &now.dx, &now.dy);
         if (mouse.clicked) now.buttons |= JP_BUTTON_R1;   // the left button of the mouse
         if (scroll.clicked) now.buttons |= JP_BUTTON_B2;  // A for the left trackpad: only this half has one
+        live.mouse = now.on_surface;
     }
+    sent[slot] = now.buttons;
+    return now;
+}
+
+static bool send_answer(uint8_t slot, uint32_t now_us)
+{
+    if (asked[slot] == SWITCH_SETUP_NONE) return false;
+    for (int half = HUB_SLOT_RIGHT; half <= HUB_SLOT_LEFT; half++) {
+        if (!halves[half].joycon.reports_on) take_input(half, now_us);  // nobody else does
+    }
+    live.sent = sent[HUB_SLOT_RIGHT] | sent[HUB_SLOT_LEFT];
+    live.sent_sticks[0] = stick_x[HUB_SLOT_LEFT];
+    live.sent_sticks[1] = stick_y[HUB_SLOT_LEFT];
+    live.sent_sticks[2] = stick_x[HUB_SLOT_RIGHT];
+    live.sent_sticks[3] = stick_y[HUB_SLOT_RIGHT];
+    uint8_t report[SWITCH_SETUP_LEN];
+    setup_channel_answer(asked[slot], &live, SWITCH_SETUP_REPORT_OUT, report);
+    asked[slot] = SWITCH_SETUP_NONE;
+    hub_usb_send(slot, HUB_EP1_IN, report, sizeof(report));
+    return true;
+}
+
+static void send_report(uint8_t slot)
+{
+    uint32_t now_us = platform_time_us();
+    if (!hub_usb_can_send(slot, HUB_EP1_IN) || send_answer(slot, now_us) || !halves[slot].joycon.reports_on) return;
+    joycon2_input_t now = take_input(slot, now_us);
     uint8_t report[1 + JOYCON2_REPORT_LEN];
     report[0] = slot == HUB_SLOT_LEFT ? JOYCON2_REPORT_ID_LEFT : JOYCON2_REPORT_ID;
     joycon2_report(&halves[slot].joycon, &now, now_us, &report[1]);

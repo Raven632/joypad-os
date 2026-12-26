@@ -16,6 +16,9 @@
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_wake.h"
 #include "switch_pro/switch_back.h"
+#ifdef CONFIG_JOYCON2_PAIR
+#include "setup_channel.h"
+#endif
 #include "core/buttons.h"
 #include "core/router/router.h"
 #include "core/services/leds/leds.h"
@@ -41,6 +44,10 @@ static uint32_t last_rumble_ms;
 
 static switch_wake_t wake;
 static switch_back_t back;  // the back buttons, also change to the mouse
+#ifdef CONFIG_JOYCON2_PAIR
+static switch_live_t live;            // for the page with the settings
+static switch_setup_command_t asked;  // waits for its answer
+#endif
 
 // The light says what happens while the host sleeps. A console shows nothing, so
 // this is the only way to tell why it does not wake up.
@@ -65,7 +72,9 @@ static void switch_pro_mode_init(void)
     switch_wake_init(&wake, router_controllers_on_count());
 #ifdef CONFIG_JOYCON2_PAIR
     const flash_t* settings = flash_get_settings();
-    switch_back_init(&back, settings ? settings->back_buttons : NULL);  // chosen in the pair mode
+    switch_back_init(&back, settings ? settings->back_buttons : NULL);
+    switch_live_init(&live);
+    asked = SWITCH_SETUP_NONE;
 #else
     switch_back_init(&back, NULL);
 #endif
@@ -100,6 +109,9 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     (void)player_index;
     if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
+#ifdef CONFIG_JOYCON2_PAIR
+    switch_live_event(&live, event, buttons);
+#endif
     input.lx = profile_out->left_x;
     input.ly = profile_out->left_y;
     input.rx = profile_out->right_x;
@@ -130,6 +142,18 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
 
 static void switch_pro_mode_handle_output(uint8_t report_id, const uint8_t* data, uint16_t len)
 {
+#ifdef CONFIG_JOYCON2_PAIR
+    uint8_t whole[SWITCH_SETUP_LEN] = { report_id };  // the ID comes in either way
+    uint8_t before = back.off;
+    if (report_id && len < sizeof(whole)) memcpy(&whole[1], data, len);
+    switch_setup_command_t command = report_id ? setup_channel_received(whole, (uint16_t)(len + 1), &back)
+                                               : setup_channel_received(data, len, &back);
+    if (command != SWITCH_SETUP_NONE) {
+        asked = command;
+        if (back.off & ~before & SWITCH_OFF_MOUSE) memset(&pad, 0, sizeof(pad));
+        return;
+    }
+#endif
     switch_pro_handle_output(&pro, report_id, data, len);
 }
 
@@ -213,6 +237,17 @@ static void wake_host(void)
     set_light(!host_active && wake.host_seen ? LIGHT_ASLEEP : LIGHT_MODE);
 }
 
+#ifdef CONFIG_JOYCON2_PAIR
+static bool send_answer(void)
+{
+    if (asked == SWITCH_SETUP_NONE) return false;
+    uint8_t answer[SWITCH_SETUP_LEN];
+    setup_channel_answer(asked, &live, SWITCH_SETUP_REPORT_OUT_PRO, answer);
+    if (tud_hid_report(0, answer, sizeof(answer))) asked = SWITCH_SETUP_NONE;
+    return true;
+}
+#endif
+
 static void switch_pro_mode_task(void)
 {
     use_buttons(back.before);  // time passes, too
@@ -225,15 +260,28 @@ static void switch_pro_mode_task(void)
     if (mounted && !was_mounted) {
         switch_pro_connect(&pro);
         report_waiting = false;
+#ifdef CONFIG_JOYCON2_PAIR
+        asked = SWITCH_SETUP_NONE;
+#endif
     }
     was_mounted = mounted;
     stop_abandoned_rumble();
 
     if (!tud_hid_ready()) return;
+#ifdef CONFIG_JOYCON2_PAIR
+    if (send_answer()) return;
+#endif
     if (!report_waiting) {
         switch_pro_input_t now = input;
         switch_pad_camera_apply(&pad, platform_time_us(), &now.rx, &now.ry);
         now.buttons = switch_pad_scroll_apply(&scroll, platform_time_us(), now.buttons);
+#ifdef CONFIG_JOYCON2_PAIR
+        live.sent = now.buttons;
+        live.sent_sticks[0] = now.lx;
+        live.sent_sticks[1] = now.ly;
+        live.sent_sticks[2] = now.rx;
+        live.sent_sticks[3] = now.ry;
+#endif
         report_waiting = switch_pro_next_report(&pro, &now, report);
     }
     if (report_waiting && tud_hid_report(0, report, sizeof(report))) report_waiting = false;

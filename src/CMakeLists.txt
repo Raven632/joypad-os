@@ -1492,6 +1492,7 @@ target_compile_definitions(joypad_usb_rp2350usba_pair PRIVATE
 target_sources(joypad_usb_rp2350usba_pair PUBLIC ${COMMON_SOURCES} ${USB_DEVICE_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/apps/usb2usb/app.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/joycon2_pair_mode.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/modes/setup_channel.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_wire.c
     ${CMAKE_CURRENT_SOURCE_DIR}/usb/usbd/hub/hub_usb.c
     $<$<BOOL:${JOYCON2_PAIR_TUNES}>:${CMAKE_CURRENT_SOURCE_DIR}/usb/usbh/hid/devices/vendors/valve/sc2_tune.c>
