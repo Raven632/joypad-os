@@ -23,7 +23,6 @@
 #include "platform/platform.h"
 #include "core/buttons.h"
 #include "core/services/leds/leds.h"
-#include "core/services/storage/flash.h"
 #include <string.h>
 
 static joycon2_t joycon;
@@ -31,7 +30,6 @@ static joycon2_input_t input;
 static switch_pad_mouse_t mouse;    // the right trackpad
 static switch_pad_scroll_t scroll;  // the left one steps through menus
 static switch_back_t back;          // the back buttons, also change back to the Pro Controller
-#define BACK_BUZZ_STRENGTH 180
 
 CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN static uint8_t command[JOYCON2_COMMAND_LEN];
 CFG_TUD_MEM_SECTION CFG_TUD_MEM_ALIGN static uint8_t sending[JOYCON2_REPLY_MAX];
@@ -55,8 +53,7 @@ static void joycon2_mode_init(void)
     input.x = input.y = 128;
     memset(&mouse, 0, sizeof(mouse));
     memset(&scroll, 0, sizeof(scroll));
-    flash_t* settings = flash_get_settings();
-    switch_back_init(&back, settings ? settings->back_buttons : NULL);
+    switch_back_init(&back, NULL);
     reply_len = 0;
     talked = false;
     light = LIGHT_WAITING;
@@ -70,20 +67,7 @@ static bool joycon2_mode_is_ready(void)
 
 static void use_buttons(uint32_t buttons)
 {
-    switch (switch_back_update(&back, buttons, platform_time_ms())) {
-        case SWITCH_BACK_SWAP:
-            usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
-            break;
-        case SWITCH_BACK_CHANGED: {
-            flash_t* settings = flash_get_settings();
-            if (!settings) break;
-            switch_back_store(&back, settings->back_buttons);
-            flash_save(settings);
-            break;
-        }
-        default:
-            break;
-    }
+    if (switch_back_update(&back, buttons, platform_time_ms())) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
     input.buttons = switch_back_apply(&back, buttons);
 }
 
@@ -99,20 +83,11 @@ static bool joycon2_mode_send_report(uint8_t player_index,
     input.x = profile_out->left_x;
     input.y = profile_out->left_y;
     // Other controllers report two fingers on one pad
-    bool pads = event->has_touch && back.state != SWITCH_BACK_CHOOSING &&
-                motion_source_is_sc2(event->dev_addr, event->instance);
+    bool pads = event->has_touch && motion_source_is_sc2(event->dev_addr, event->instance);
     switch_pad_mouse_touch(&mouse, platform_time_us(), pads && event->touch[1].active, pads && event->touch[1].clicked,
                            event->touch[1].x, event->touch[1].y);
     switch_pad_scroll_touch(&scroll, pads && event->touch[0].active, pads && event->touch[0].clicked,
                             event->touch[0].x, event->touch[0].y);
-    return true;
-}
-
-// Only the answers to the back buttons: the console's vibration is not passed on yet.
-static bool joycon2_mode_get_feedback(output_feedback_t* fb)
-{
-    fb->rumble_left = fb->rumble_right = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
-    fb->dirty = true;
     return true;
 }
 
@@ -325,7 +300,6 @@ const usbd_mode_t joycon2_mode = {
 
     .handle_output = NULL,
     .get_rumble = NULL,
-    .get_feedback = joycon2_mode_get_feedback,
     .get_report = NULL,
     .get_class_driver = joycon2_mode_get_class_driver,
     .task = joycon2_mode_task,

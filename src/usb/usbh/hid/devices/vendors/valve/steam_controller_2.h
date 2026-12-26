@@ -70,7 +70,7 @@ static inline void sc2_rumble_payload(uint8_t left, uint8_t right, uint8_t p[SC2
 #define SC2_BUTTON_Y     0x00000008u
 #define SC2_BUTTON_STEAM 0x00010000u
 #define SC2_OFF_BUTTONS  (SC2_BUTTON_Y | SC2_BUTTON_STEAM)
-#define SC2_OFF_HOLD_MS  500   // not by accident
+#define SC2_OFF_HOLD_MS  1000  // not by accident
 #define SC2_OFF_AGAIN_MS 100   // the radio link may lose a command, so it is repeated while the controller talks
 #define SC2_OFF_GONE_MS  300   // silent for so long: it is off
 #define SC2_OFF_QUIET_MS 3000  // nothing else is sent then. If it is still on after that, it does not listen

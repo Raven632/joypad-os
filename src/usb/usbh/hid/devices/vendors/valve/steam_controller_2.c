@@ -254,6 +254,12 @@ const char* sc2_state_text(void) {
 }
 #endif
 
+// The one that has spoken last
+static uint8_t battery_addr, battery_instance;
+sc2_battery_t sc2_battery_now(void) {
+    return battery[battery_addr][battery_instance];
+}
+
 // Sends the notes that are due. Returns whether the motors belong to the tune.
 static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
     sc2_tune_t* t = &tune[dev_addr][instance];
@@ -275,8 +281,10 @@ static bool sc2_play(uint8_t dev_addr, uint8_t instance, uint32_t now) {
 #endif
     sc2_battery_t* b = &battery[dev_addr][instance];
     if (has_input[dev_addr][instance] && t->id == SC2_TUNE_NONE) {
-        if (sc2_tune_called(now)) {
-            sc2_tune_start(t, sc2_tune_search(), 0, now + sc2_tune_rest(t, now));  // as loud as it can
+        sc2_tune_id_t called;
+        int8_t gain;
+        if (sc2_tune_called(&called, &gain, now)) {
+            sc2_tune_start(t, called, gain, now + sc2_tune_rest(t, now));
         } else if (!sc2_tune_silent() && sc2_battery_due(b)) {
             sc2_battery_told(b);
             sc2_tune_start(t, SC2_TUNE_BATTERY, sc2_tune_gain(), now + BATTERY_BEGIN_MS);
@@ -361,6 +369,8 @@ static void sc2_process(uint8_t dev_addr, uint8_t instance,
         batt_charging[dev_addr][instance] = (state == 2 || state == 4);  // charging / done
 #ifdef CONFIG_SC2_TUNES
         sc2_battery_report(&battery[dev_addr][instance], report, len);
+        battery_addr = dev_addr;
+        battery_instance = instance;
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
         battery_seen.last = battery[dev_addr][instance];
         battery_seen.reports++;

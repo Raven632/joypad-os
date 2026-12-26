@@ -31,7 +31,7 @@ static void test_goodbye(uint32_t start)
         sc2_off_t off = { 0 };
         uint32_t now = start, decided = 0, commands = 0;
         for (uint32_t ms = 0; ms < 3000; ms += 4, now += 4) {
-            bool held = ms < SC2_OFF_HOLD_MS + 40 || (again && ms > 900 && ms < 1100);
+            bool held = ms < SC2_OFF_HOLD_MS + 40 || (again && ms > SC2_OFF_HOLD_MS + 400 && ms < SC2_OFF_HOLD_MS + 600);
             CHECK(sc2_off_buttons(&off, held ? BOTH : 0, now) == 0);
             if (sc2_off_decides(&off, now, 1000)) {
                 CHECK(!decided && ms == SC2_OFF_HOLD_MS);
@@ -48,7 +48,7 @@ static void test_goodbye(uint32_t start)
     sc2_off_t off = { 0 };
     for (uint32_t ms = 0; ms <= SC2_OFF_HOLD_MS; ms += 4) sc2_off_buttons(&off, BOTH, start + ms);
     CHECK(sc2_off_decides(&off, start + SC2_OFF_HOLD_MS, 1000));
-    for (uint32_t ms = 1500; ms < 5000; ms += 50) CHECK(!sc2_off_due(&off, start + ms));
+    for (uint32_t ms = SC2_OFF_HOLD_MS + 1000; ms < 5000; ms += 50) CHECK(!sc2_off_due(&off, start + ms));
     CHECK(sc2_off_buttons(&off, 0, start + 5000) == 0 && !due(&off, start + 5000) && !due(&off, start + 5090));
 }
 
@@ -67,7 +67,7 @@ static void test_off(uint32_t start)
             CHECK(sc2_off_buttons(&off, first | A, now) == (first | A));
             CHECK(!due(&off, now) && !sc2_off_quiet(&off, now));
         }
-        // Both: hidden at once, the command after half a second, others stay visible
+        // Both: hidden at once, the command after a second, others stay visible
         uint32_t since = now;
         for (; now - since < SC2_OFF_HOLD_MS; now++) {
             CHECK(sc2_off_buttons(&off, BOTH | A, now) == A && !due(&off, now));
@@ -113,8 +113,8 @@ static void test_off(uint32_t start)
     for (uint32_t t = 5001; t < 5001 + SC2_OFF_HOLD_MS; t++) {
         CHECK(sc2_off_buttons(&off, STEAM | Y, start + t) == 0 && !due(&off, start + t));
     }
-    CHECK(sc2_off_buttons(&off, Y, start + 5502) == 0 && sc2_off_buttons(&off, Y | STEAM, start + 5503) == 0);
-    CHECK(sc2_off_buttons(&off, 0, start + 5504) == 0 && sc2_off_buttons(&off, Y, start + 5505) == Y);
+    CHECK(sc2_off_buttons(&off, Y, start + 6502) == 0 && sc2_off_buttons(&off, Y | STEAM, start + 6503) == 0);
+    CHECK(sc2_off_buttons(&off, 0, start + 6504) == 0 && sc2_off_buttons(&off, Y, start + 6505) == Y);
 
     // The controller falls silent while both are held: no command may wait for it to come back
     off = (sc2_off_t){ 0 };

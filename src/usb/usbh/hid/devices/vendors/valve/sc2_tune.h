@@ -59,12 +59,14 @@ sc2_tune_id_t sc2_tune_welcome(void);
 sc2_tune_id_t sc2_tune_goodbye(void);
 bool sc2_tune_silent(void);
 
-// Somebody looks for the controller. The driver takes the call, also when vibration is
-// switched off: it has been asked for. After a few seconds nobody waits for an answer.
 sc2_tune_id_t sc2_tune_search(void);
-void sc2_tune_call(uint32_t now_ms);
-bool sc2_tune_called(uint32_t now_ms);
 int8_t sc2_tune_gain(void);  // dB
+int8_t sc2_tune_gain_of(uint8_t loudness);
+
+// Somebody looks for the controller or wants to hear a tune. The driver takes the call, also
+// when vibration is switched off: it has been asked for. After a few seconds nobody waits for it.
+void sc2_tune_call(sc2_tune_id_t id, int8_t gain, uint32_t now_ms);
+bool sc2_tune_called(sc2_tune_id_t* id, int8_t* gain, uint32_t now_ms);
 
 // ---- Playing
 

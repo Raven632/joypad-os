@@ -111,27 +111,31 @@ sc2_tune_id_t sc2_tune_search(void) { return tune_for(SC2_WITH_SEARCH); }
 bool sc2_tune_silent(void) { return silent; }
 
 #define CALL_MS 3000
-static bool called;
+static sc2_tune_id_t called;
+static int8_t call_gain;
 static uint32_t call_ms;
 
-void sc2_tune_call(uint32_t now_ms)
+void sc2_tune_call(sc2_tune_id_t id, int8_t gain, uint32_t now_ms)
 {
-    called = true;
+    called = id < SC2_TUNES ? id : SC2_TUNE_NONE;
+    call_gain = gain;
     call_ms = now_ms;
 }
 
-bool sc2_tune_called(uint32_t now_ms)
+bool sc2_tune_called(sc2_tune_id_t* id, int8_t* gain, uint32_t now_ms)
 {
-    bool now = called && now_ms - call_ms < CALL_MS;
-    called = false;
-    return now;
+    *id = called;
+    *gain = call_gain;
+    called = SC2_TUNE_NONE;
+    return *id != SC2_TUNE_NONE && now_ms - call_ms < CALL_MS;
 }
 
-int8_t sc2_tune_gain(void)
+int8_t sc2_tune_gain_of(uint8_t loudness)
 {
-    uint8_t which = choice[SC2_LOUDNESS];
-    return gains[which < sizeof(gains) ? which : 0];
+    return gains[loudness < sizeof(gains) ? loudness : 0];
 }
+
+int8_t sc2_tune_gain(void) { return sc2_tune_gain_of(choice[SC2_LOUDNESS]); }
 
 // ============================================================================
 // PLAYING
@@ -240,7 +244,7 @@ bool sc2_tune_probe_tune(sc2_tune_id_t* id, int8_t* gain)
     if (wanted != 0xEC) return false;
     wanted = 0;
     *id = (sc2_tune_id_t)fields[TUNE_ID];
-    *gain = gains[fields[TUNE_LOUD] < sizeof(gains) ? fields[TUNE_LOUD] : 0];
+    *gain = sc2_tune_gain_of(fields[TUNE_LOUD]);
     return true;
 }
 

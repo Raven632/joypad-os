@@ -21,6 +21,7 @@ The ready firmware, a short guide and the place for questions:
 | Changing between the two (`JOYCON2_PAIR_SWAP`) | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Back buttons that repeat another one | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Switching gyro, vibration or trackpad off | at a PC, on a Switch 2 not yet | not tried on hardware yet |
+| Settings from a page in a browser | at a PC | has none, but uses the same ones |
 | Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Waking the console | not known yet | does not work on a Switch 2 |
 
@@ -39,22 +40,27 @@ console. The "..." button is Capture, the Steam button is Home.
 | left, finger moves | steps through menus like the D-pad | the same |
 | left, click | A | A |
 
-| Hold | and press | |
-|---|---|---|
-| L4 | "..." | changes between the pair and the Pro Controller. The board restarts, which takes two or three seconds, and remembers it |
-| R4 | "..." | gyro off and on |
-| L5 | "..." | vibration off and on |
-| R5 | "..." | right trackpad off and on |
-| any back button | "..." for a second | one buzz: the next button pressed is what the back button repeats from now on |
-| Steam | Y, both until it goes off | switches the controller off, after half a second. The Steam button switches it on again |
+Only two combinations stay on the controller, so that nothing happens by accident in a game. Both
+buttons have to be held for a whole second:
 
-One buzz means off, two mean on. The back button has to be down before "..." is pressed. What was
-chosen is saved after five seconds, so leave the board plugged in for so long. When Steam is pressed
-first and the console is awake, it takes that for a press of Home and may open its menu.
+| Hold | |
+|---|---|
+| L4, then "..." | changes between the pair and the Pro Controller. The board restarts, which takes two or three seconds, and remembers it |
+| Steam and Y | switches the controller off. The Steam button switches it on again |
 
-Without `JOYCON2_PAIR_SWAP` L4 does nothing here. The ordinary firmware of the board
-(`joypad_usb_rp2350usba`) has the Pro Controller and a single right Joy-Con 2, and all four back
-buttons change between them. It also has the hotkeys of Joypad OS, which this one leaves out: "+" with
+L4 has to be down before "..." is pressed. When Steam is pressed first and the console is awake, it
+takes that for a press of Home and may open its menu.
+
+Everything else is chosen on a page in a browser, with the board at a PC and in the pair mode: gyro,
+vibration and the right trackpad on or off, what each back button repeats, the tunes and how loud they
+are. It also shows the battery of the controller. The page is a part of
+[steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2) and needs WebHID, which
+Chrome and Edge have on a computer. The reports it uses are in
+`src/usb/usbd/switch_pro/switch_setup.h`. The board saves at once and uses the same settings in both modes.
+
+Without `JOYCON2_PAIR_SWAP` L4 changes nothing. The ordinary firmware of the board
+(`joypad_usb_rp2350usba`) has the Pro Controller and a single right Joy-Con 2, and the same
+combination changes between them. It has no settings. It also has the hotkeys of Joypad OS, which this one leaves out: "+" with
 D-pad up swaps the shoulder buttons, "-" with the D-pad changes what the D-pad does, and both are
 remembered.
 
@@ -93,7 +99,7 @@ that appears.
 | Option | |
 |---|---|
 | `JOYCON2_PAIR_SWAP` | a Pro Controller in the same firmware |
-| `JOYCON2_PAIR_TUNES` | the Steam Controller plays a short tune when it comes, another one in each mode. One before Steam + Y switches it off can be chosen, too, for now only with `JOYCON2_PAIR_DIARY` and a PC. A low battery has a signal of its own, at 20, 10 and 5 %. Nothing of this is played while vibration is switched off. As a pair it also plays when the console searches for controllers, that always |
+| `JOYCON2_PAIR_TUNES` | the Steam Controller plays a short tune when it comes, another one in each mode. One before Steam + Y switches it off can be chosen, too. A low battery has a signal of its own, at 20, 10 and 5 %. Nothing of this is played while vibration is switched off. As a pair it also plays when the console searches for controllers, that always |
 | `JOYCON2_PAIR_DIARY` | notes in the flash about what a console does, to be read at a PC. For developers |
 | `JOYCON2_PAIR_TRIAL` | counters, and back to the bootloader after 20 seconds without a host. For developers |
 | `JOYCON2_PAIR_TRACE` | with `JOYCON2_PAIR_TRIAL`: also the last steps of core 1. For developers |

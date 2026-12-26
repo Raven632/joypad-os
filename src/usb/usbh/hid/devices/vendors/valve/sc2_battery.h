@@ -53,6 +53,8 @@ static inline void sc2_battery_told(sc2_battery_t* b)
     b->told = sc2_battery_step(b);
 }
 
+sc2_battery_t sc2_battery_now(void);  // by the driver, state 0 = there is no controller
+
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
 const char* sc2_battery_text(void);  // for a PC: state, level, mV, reports, how old in ms
 const char* sc2_state_text(void);    // state reports, how old in ms, acceleration and turning as they come

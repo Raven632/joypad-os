@@ -16,6 +16,7 @@
 #include "switch_pro/switch_pro_proto.h"
 #include "switch_pro/switch_pad_scroll.h"
 #include "switch_pro/switch_back.h"
+#include "switch_pro/switch_setup.h"
 #include "switch_pro/switch_wake.h"
 #include "platform/platform.h"
 #include "core/buttons.h"
@@ -44,7 +45,6 @@ static uint8_t  stick_x[HUB_SLOTS], stick_y[HUB_SLOTS];
 static switch_pad_mouse_t mouse;    // the right trackpad
 static switch_pad_scroll_t scroll;  // the left one steps through menus
 static switch_back_t back;          // the back buttons
-#define BACK_BUZZ_STRENGTH 180
 
 // A mouse on the table does not turn, so the gyroscope of the right half rests as long.
 // That must end soon after the finger has left the pad.
@@ -88,7 +88,7 @@ static void pair_init(void)
     joycon2_left_descriptors(left_device, left_report);
     memset(&mouse, 0, sizeof(mouse));
     memset(&scroll, 0, sizeof(scroll));
-    flash_t* settings = flash_get_settings();
+    const flash_t* settings = flash_get_settings();
     switch_back_init(&back, settings ? settings->back_buttons : NULL);
     light = LIGHT_WAITING;
     switch_wake_init(&wake, router_controllers_on_count());
@@ -104,37 +104,10 @@ static bool pair_is_ready(void)
     return true;
 }
 
-static void save_back_buttons(void)
-{
-    flash_t* settings = flash_get_settings();
-    if (!settings) return;
-    switch_back_store(&back, settings->back_buttons);
-    flash_save(settings);
-}
-
-// The short combination switches things off and on, or changes to the Pro Controller. That
-// does nothing in a firmware without one.
-static void toggle(void)
-{
-    if (switch_back_is_mode(&back)) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
-    uint8_t before = back.off;
-    if (!switch_back_toggle(&back, platform_time_ms())) return;
-    save_back_buttons();
-    uint8_t now_off = back.off & ~before;
-    if (now_off & SWITCH_OFF_GYRO) {
-        joycon2_motion_hold(&halves[HUB_SLOT_RIGHT].joycon.motion);
-        joycon2_motion_hold(&halves[HUB_SLOT_LEFT].joycon.motion);
-    }
-    if (now_off & SWITCH_OFF_MOUSE) memset(&mouse, 0, sizeof(mouse));
-}
-
+// The Pro Controller comes. That does nothing in a firmware without one.
 static void use_buttons(uint32_t buttons)
 {
-    switch (switch_back_update(&back, buttons, platform_time_ms())) {
-        case SWITCH_BACK_SWAP:    toggle(); break;
-        case SWITCH_BACK_CHANGED: save_back_buttons(); break;
-        default: break;
-    }
+    if (switch_back_update(&back, buttons, platform_time_ms())) usbd_swap_mode(USB_OUTPUT_MODE_SWITCH_PRO);
     buttons_now = switch_back_apply(&back, buttons);
 }
 
@@ -174,7 +147,7 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
     stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;
     stick_y[HUB_SLOT_RIGHT] = profile_out->right_y;
-    bool pads = with_sc2 && event->has_touch && back.state != SWITCH_BACK_CHOOSING;  // others report fingers on one pad
+    bool pads = with_sc2 && event->has_touch;  // others report fingers on one pad
     bool right = pads && !(back.off & SWITCH_OFF_MOUSE);
     switch_pad_mouse_touch(&mouse, platform_time_us(), right && event->touch[1].active, right && event->touch[1].clicked,
                            event->touch[1].x, event->touch[1].y);
@@ -184,19 +157,17 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     return true;
 }
 
-static uint8_t rumble_of(uint8_t slot, uint8_t own)
+static uint8_t rumble_of(uint8_t slot)
 {
     uint8_t strength = joycon2_rumble_now(&halves[slot].joycon.rumble, platform_time_us());
-    if (back.off & SWITCH_OFF_RUMBLE) strength = 0;
-    return strength > own ? strength : own;
+    return back.off & SWITCH_OFF_RUMBLE ? 0 : strength;
 }
 
 // The strength at this moment, every time: a missed "stop" would leave a motor running.
 static bool pair_get_feedback(output_feedback_t* fb)
 {
-    uint8_t own = switch_back_buzzing(&back, platform_time_ms()) ? BACK_BUZZ_STRENGTH : 0;
-    fb->rumble_left = rumble_of(HUB_SLOT_LEFT, own);
-    fb->rumble_right = rumble_of(HUB_SLOT_RIGHT, own);
+    fb->rumble_left = rumble_of(HUB_SLOT_LEFT);
+    fb->rumble_right = rumble_of(HUB_SLOT_RIGHT);
     fb->dirty = true;
     return true;
 }
@@ -221,7 +192,7 @@ static void wake_host(void)
         memset(&scroll, 0, sizeof(scroll));
     }
     static uint8_t homes_taken;
-    if (homes_taken != router_homes_taken_count() || back.state != SWITCH_BACK_IDLE) switch_wake_home_taken(&wake);
+    if (homes_taken != router_homes_taken_count() || back.holding) switch_wake_home_taken(&wake);
     homes_taken = router_homes_taken_count();
 #ifdef CONFIG_JOYCON2_PAIR_DIARY
     static bool home_before;
@@ -305,9 +276,83 @@ static void lift_mouse(uint32_t now_us)
     if (stick_moved(HUB_SLOT_RIGHT) || now_us - mouse.used_us >= MOUSE_REST_US) mouse.in_use = false;
 }
 
+// ---- Settings from a PC. The Pro mode has the same ones, but cannot be asked.
+static switch_setup_command_t asked[HUB_SLOTS];  // waits for its answer
+
+static bool save_setup(flash_t* settings, const uint8_t* data)
+{
+    uint8_t* stored[] = { settings->back_buttons,
+#ifdef CONFIG_SC2_TUNES
+                          settings->tunes,
+#endif
+    };
+    bool changed = false;
+    for (unsigned i = 0; i < sizeof(stored) / sizeof(stored[0]); i++, data += 3) {
+        if (memcmp(stored[i], data, 3)) changed = true;
+        memcpy(stored[i], data, 3);
+    }
+    return changed;
+}
+
+static void use_setup(const flash_t* settings)
+{
+    uint8_t before = back.off;
+    switch_back_load(&back, settings->back_buttons);
+#ifdef CONFIG_SC2_TUNES
+    sc2_tunes_load(settings->tunes);
+#endif
+    uint8_t now_off = back.off & ~before;
+    if (now_off & SWITCH_OFF_GYRO) {
+        joycon2_motion_hold(&halves[HUB_SLOT_RIGHT].joycon.motion);
+        joycon2_motion_hold(&halves[HUB_SLOT_LEFT].joycon.motion);
+    }
+    if (now_off & SWITCH_OFF_MOUSE) memset(&mouse, 0, sizeof(mouse));
+}
+
+// Whether the report was for the settings and not from a console
+static bool setup_received(uint8_t slot, const uint8_t* report, uint16_t len)
+{
+    const uint8_t* data;
+    switch_setup_command_t command = switch_setup_command(report, len, &data);
+    if (command == SWITCH_SETUP_NONE) return false;
+    flash_t* settings = flash_get_settings();
+    if (command == SWITCH_SETUP_SAVE && settings && save_setup(settings, data)) {
+        use_setup(settings);
+        flash_save_now(settings);  // the answer says that it is done
+    }
+#ifdef CONFIG_SC2_TUNES
+    if (command == SWITCH_SETUP_PLAY) sc2_tune_call((sc2_tune_id_t)data[0], sc2_tune_gain_of(data[1]), platform_time_ms());
+#endif
+    asked[slot] = command;
+    return true;
+}
+
+static bool send_answer(uint8_t slot)
+{
+    if (asked[slot] == SWITCH_SETUP_NONE) return false;
+    switch_setup_t s = { 0 };
+    const flash_t* settings = flash_get_settings();
+    if (settings) memcpy(s.back, settings->back_buttons, sizeof(s.back));
+#ifdef CONFIG_SC2_TUNES
+    s.has |= SWITCH_SETUP_HAS_TUNES;
+    if (settings) memcpy(s.tunes, settings->tunes, sizeof(s.tunes));
+    sc2_battery_t battery = sc2_battery_now();
+    s.battery_state = battery.state;
+    s.battery_level = battery.level;
+#endif
+#ifdef CONFIG_JOYCON2_PAIR_SWAP
+    s.has |= SWITCH_SETUP_HAS_PRO;
+#endif
+    uint8_t report[SWITCH_SETUP_LEN];
+    switch_setup_answer(&s, asked[slot], report);
+    asked[slot] = SWITCH_SETUP_NONE;
+    hub_usb_send(slot, HUB_EP1_IN, report, sizeof(report));
+    return true;
+}
+
 static void send_report(uint8_t slot)
 {
-    if (!halves[slot].joycon.reports_on || !hub_usb_can_send(slot, HUB_EP1_IN)) return;
+    if (!hub_usb_can_send(slot, HUB_EP1_IN) || send_answer(slot) || !halves[slot].joycon.reports_on) return;
     uint32_t now_us = platform_time_us();
     joycon2_input_t now = { .buttons = buttons_now, .x = stick_x[slot], .y = stick_y[slot] };
     if (slot == HUB_SLOT_LEFT) {
@@ -415,12 +460,13 @@ void hub_usb_configured_cb(uint8_t slot)
 {
     joycon2_connect(&halves[slot].joycon);
     halves[slot].reply_len = 0;
+    asked[slot] = SWITCH_SETUP_NONE;
 }
 
 void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uint16_t len)
 {
     half_t* h = &halves[slot];
-    if (channel == HUB_EP1_OUT) joycon2_output(&h->joycon, data, len, platform_time_us());
+    if (channel == HUB_EP1_OUT && !setup_received(slot, data, len)) joycon2_output(&h->joycon, data, len, platform_time_us());
     if (channel != HUB_EP2_OUT) return;
     hub_diary('C', slot, data, len && data[0] == 0x15 ? 4 : (uint8_t)(len < HUB_DIARY_DATA ? len : HUB_DIARY_DATA));  // 0x15 has keys
     uint8_t reply[JOYCON2_REPLY_MAX];
@@ -430,7 +476,7 @@ void hub_usb_received_cb(uint8_t slot, uint8_t channel, const uint8_t* data, uin
     // button, but it can be looked for already
     if (joycon2_rumble_searched(&h->joycon.rumble) && sc2_tune_search()) {
         if (with_sc2) joycon2_rumble_sample(&h->joycon.rumble, 0);
-        sc2_tune_call(platform_time_ms());
+        sc2_tune_call(sc2_tune_search(), 0, platform_time_ms());  // as loud as it can
     }
 #endif
     if (!answered) return;

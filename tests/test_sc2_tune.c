@@ -172,16 +172,25 @@ static void test_choice(void)
 static void test_call(void)
 {
     static const uint32_t starts[] = { 0, 5000, 0xFFFFFF00u };
-    CHECK(!sc2_tune_called(0) && !sc2_tune_called(5000));
+    sc2_tune_id_t id;
+    int8_t gain;
+    CHECK(!sc2_tune_called(&id, &gain, 0) && !sc2_tune_called(&id, &gain, 5000));
     sc2_tunes_mode(SC2_WITH_PAIR, true);  // vibration is off
     for (unsigned i = 0; i < 3; i++) {
-        sc2_tune_call(starts[i]);
-        CHECK(sc2_tune_called(starts[i]) && !sc2_tune_called(starts[i]));
-        sc2_tune_call(starts[i]);
-        sc2_tune_call(starts[i] + 5);  // the console asks again and again
-        CHECK(sc2_tune_called(starts[i] + 2000) && !sc2_tune_called(starts[i] + 2001));
-        sc2_tune_call(starts[i]);      // the controller comes much later
-        CHECK(!sc2_tune_called(starts[i] + 3000) && !sc2_tune_called(starts[i] + 10));
+        uint32_t t = starts[i];
+        sc2_tune_call(SC2_TUNE_DOORBELL, 0, t);
+        CHECK(sc2_tune_called(&id, &gain, t) && id == SC2_TUNE_DOORBELL && gain == 0 && !sc2_tune_called(&id, &gain, t));
+        sc2_tune_call(SC2_TUNE_DOORBELL, 0, t);
+        sc2_tune_call(SC2_TUNE_FATE, -6, t + 5);  // somebody asks again and again: the last one counts
+        CHECK(sc2_tune_called(&id, &gain, t + 2000) && id == SC2_TUNE_FATE && gain == -6 && !sc2_tune_called(&id, &gain, t + 2001));
+        sc2_tune_call(SC2_TUNE_FATE, 0, t);       // the controller comes much later
+        CHECK(!sc2_tune_called(&id, &gain, t + 3000) && !sc2_tune_called(&id, &gain, t + 10));
+    }
+    // Whatever a PC asks for, only a real tune can come out, and never louder than usual
+    for (int any = 0; any < 256; any++) {
+        sc2_tune_call((sc2_tune_id_t)any, sc2_tune_gain_of((uint8_t)any), 0);
+        CHECK(sc2_tune_called(&id, &gain, 0) == (any > 0 && any < SC2_TUNES) && gain <= 0 && gain >= -12);
+        CHECK(id == (any < SC2_TUNES ? (sc2_tune_id_t)any : SC2_TUNE_NONE));
     }
 }
 
