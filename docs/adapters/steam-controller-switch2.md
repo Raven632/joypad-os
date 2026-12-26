@@ -26,6 +26,10 @@ The ready firmware, a short guide and the place for questions:
 | Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
 | Waking the console | not known yet | does not work on a Switch 2 |
 
+**The pair is not stable yet.** With beta 2 a Switch 2 stopped using both halves in the middle of a game, and once
+after its own Joy-Con had been attached. The cause is not known. Since then the pair comes back by itself with
+the next button, which has not been tried on a console yet. The Pro Controller has no such trouble.
+
 Real controllers wake a Switch 2 over Bluetooth, and this board has no radio. The firmware tries it
 over USB, which may turn out to be impossible.
 
@@ -77,9 +81,10 @@ remembered.
 | orange | one half is connected |
 | blue | both are connected |
 | green | the mouse is in use |
-| white | the console sleeps |
+| white | the console sleeps, or it has stopped asking the pair: press any button, and the pair plugs itself in again |
 | white, blinking | trying to wake it |
 | red | it did not wake up |
+| any of these, slowly brighter and darker | the Steam Controller is not connected |
 
 | Pro Controller | |
 |---|---|
