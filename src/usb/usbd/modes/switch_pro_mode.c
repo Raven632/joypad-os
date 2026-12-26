@@ -109,8 +109,9 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     (void)player_index;
     if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
+    bool sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
 #ifdef CONFIG_JOYCON2_PAIR
-    switch_live_event(&live, event, buttons);
+    switch_live_event(&live, event, buttons, sc2, platform_time_us());
 #endif
     input.lx = profile_out->left_x;
     input.ly = profile_out->left_y;
@@ -118,7 +119,6 @@ static bool switch_pro_mode_send_report(uint8_t player_index,
     input.ry = profile_out->right_y;
     input.battery = event->battery_level;
     input.charging = event->battery_charging;
-    bool sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
     bool pads = sc2 && event->has_touch;  // others report fingers on one pad
     switch_pad_camera_touch(&pad, pads && event->touch[1].active && !(back.off & SWITCH_OFF_MOUSE),
                             event->touch[1].x, event->touch[1].y);

@@ -144,8 +144,8 @@ static bool pair_send_report(uint8_t player_index, const input_event_t* event,
     (void)player_index;
     if (event->type == INPUT_TYPE_NONE) controller_gone();
     use_buttons(buttons);
-    switch_live_event(&live, event, buttons);
     with_sc2 = motion_source_is_sc2(event->dev_addr, event->instance);
+    switch_live_event(&live, event, buttons, with_sc2, platform_time_us());
     stick_x[HUB_SLOT_LEFT] = profile_out->left_x;
     stick_y[HUB_SLOT_LEFT] = profile_out->left_y;
     stick_x[HUB_SLOT_RIGHT] = profile_out->right_x;

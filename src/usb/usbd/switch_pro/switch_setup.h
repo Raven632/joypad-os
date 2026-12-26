@@ -17,7 +17,7 @@
 //                               A2 'S' 'C' '2', the command, version of all this = 1, what the
 //                               firmware has (bits: SWITCH_SETUP_HAS_...), back buttons, tunes,
 //                               battery: state and level of sc2_battery.h, 0 = no controller,
-//                               what is pressed now (26 bytes, switch_live_put()). Who wants to see
+//                               what is pressed now (33 bytes, switch_live_put()). Who wants to see
 //                               it live asks again and again
 
 #ifndef SWITCH_SETUP_H
