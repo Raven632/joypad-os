@@ -5,6 +5,8 @@
 #include "switch_pad_scroll.h"
 #include "core/buttons.h"
 #include "pad_recording.h"
+#include "pad_recording_left.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -81,7 +83,7 @@ static void test_steps(void)
         { 1, 0, RIGHT }, { -1, 0, LEFT }, { 0, -1, UP }, { 0, 1, DOWN },
     };
     static const struct { int distance, steps; } cases[] = {
-        { 1900, 0 }, { 4800, 0 }, { 5200, 1 }, { 12800, 1 }, { 13200, 2 }, { 29200, 4 }, { 61200, 8 },
+        { 1900, 0 }, { 6300, 0 }, { 6700, 1 }, { 20300, 1 }, { 20700, 2 }, { 34300, 2 }, { 61200, 4 },
     };
     static const int times[] = { 80, 160, 400, 1000 };
     for (int w = 0; w < 4; w++) for (int c = 0; c < 7; c++) for (int t = 0; t < 4; t++) for (int drift = -1; drift <= 1; drift++) {
@@ -96,15 +98,61 @@ static void test_steps(void)
     }
 }
 
+// Slanted and in an arc, as a thumb moves: bend is how far it turns on the way, in degrees
+static void arc(double angle, double bend, double length, int ms)
+{
+    const double degree = 3.14159265358979 / 180;
+    start();
+    land(32768 - cos(angle * degree) * length / 2, 32768 - sin(angle * degree) * length / 2);
+    for (int t = 4; t <= ms; t += 4) {
+        double now_at = (angle + bend * ((double)t / ms - 0.5)) * degree;
+        move(cos(now_at) * length * 4 / ms, sin(now_at) * length * 4 / ms, 4, false);
+        if (t % 8 == 0) report();
+    }
+    lift(800);
+}
+
+static void test_one_direction(void)
+{
+    for (int angle = 0; angle < 360; angle += 5) for (int bend = -45; bend <= 45; bend += 15) for (int ms = 120; ms <= 960; ms *= 2) {
+        arc(angle, bend, 45000, ms);
+        int used = 0;
+        for (int i = 0; i < 4; i++) used += steps[i] > 0;
+        CHECK(used == 1 && total >= 2 && total <= 4);
+    }
+
+    // A finger that turns off on purpose is followed
+    start();
+    land(10000, 10000);
+    move(25000, 0, 300, false);
+    CHECK(steps[RIGHT] == 2 && total == 2);
+    move(0, 17000, 300, false);
+    CHECK(total == 2);
+    move(0, 16000, 300, false);
+    lift(200);
+    CHECK(steps[RIGHT] == 2 && steps[DOWN] == 2 && total == 4);
+
+    // A real thumb that goes to and fro, never quite level: no step up or down
+    start();
+    for (unsigned i = 0; i < sizeof(left_and_right) / sizeof(left_and_right[0]); i++) {
+        now += left_and_right[i][0] * 1000u;
+        switch_pad_scroll_touch(&pad, true, false, left_and_right[i][1] * 257, left_and_right[i][2] * 257);
+        report();
+    }
+    CHECK(steps[UP] == 0 && steps[DOWN] == 0 && steps[LEFT] >= 9 && steps[RIGHT] >= 9 && total <= 24);
+}
+
 static void test_turn_and_stop(void)
 {
     // There and back again
     start();
     land(10000, 30000);
     move(22000, 0, 600, false);
-    CHECK(steps[RIGHT] == 3 && total == 3);
-    move(-17500, 0, 600, false);
-    CHECK(steps[LEFT] == 2 && total == 5);
+    CHECK(steps[RIGHT] == 2 && total == 2);
+    move(-14000, 0, 600, false);
+    CHECK(total == 2);
+    move(-16000, 0, 600, false);
+    CHECK(steps[LEFT] == 2 && total == 4);
 
     // Steps of a quick swipe still run after it, until the finger comes down again.
     start();
@@ -124,7 +172,7 @@ static void test_turn_and_stop(void)
         move(30000, 0, 400, false);
         move(0, 0, 200, false);
     }
-    CHECK(steps[RIGHT] == 12 && total == 12);
+    CHECK(steps[RIGHT] == 6 && total == 6);
 }
 
 static void test_real_finger(void)
@@ -142,7 +190,7 @@ static void test_real_finger(void)
             if (i == 1550) CHECK(total == 0);
         }
         lift(400);
-        CHECK(steps[RIGHT] == (scale == 10 ? 4 : 0) && total == steps[RIGHT]);
+        CHECK(steps[RIGHT] == (scale == 10 ? 2 : 0) && total == steps[RIGHT]);
     }
     start();
     double x = 32768 + landing[0][0], y = 32767 - landing[0][1];
@@ -214,6 +262,7 @@ int main(void)
 {
     for (int i = 0; i < 2; i++) {
         test_steps();
+        test_one_direction();
         test_turn_and_stop();
         test_real_finger();
         test_click();

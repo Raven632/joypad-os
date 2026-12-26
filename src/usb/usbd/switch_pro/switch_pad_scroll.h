@@ -4,7 +4,9 @@
 // Pure logic, tested on a PC: tests/test_switch_pad_scroll.c.
 //
 // The way of the finger becomes single presses of the D-pad, so every menu
-// understands it. Pressing the pad itself is A.
+// understands it. A thumb moves in arcs and seldom quite straight, so a touch
+// keeps the axis it has begun with until the finger clearly turns off.
+// Pressing the pad itself is A.
 
 #ifndef SWITCH_PAD_SCROLL_H
 #define SWITCH_PAD_SCROLL_H
@@ -15,7 +17,8 @@
 typedef struct {
     bool     touching;
     bool     clicked;
-    bool     stepped;            // this touch has made a step already
+    uint8_t  axis;               // of the steps of this touch: 0 = none yet, 1 = left and right, 2 = up and down
+    uint16_t x, y;               // last position
     uint16_t from_x, from_y;     // the next step is measured from here
     uint32_t direction;          // JP_BUTTON_D* of the steps that wait
     uint8_t  waiting;            // how many

@@ -53,7 +53,7 @@ takes that for a press of Home and may open its menu.
 
 Everything else is chosen on a page in a browser, with the board at a PC: gyro, vibration and the
 right trackpad on or off, what each back button repeats, the tunes and how loud they are. It also shows
-the battery of the controller and, live, what is pressed on it and what the console gets out of that.
+the battery of the controller and, live, what is pressed on it, how it is held and what the console gets out of that.
 Each mode is another USB device, so the browser asks once for each. The page is a part of
 [steam-controller-switch2](https://github.com/Raven632/steam-controller-switch2) and needs WebHID, which
 Chrome and Edge have on a computer. The reports it uses are in
