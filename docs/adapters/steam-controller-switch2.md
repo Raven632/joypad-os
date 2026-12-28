@@ -24,14 +24,16 @@ The ready firmware, a short guide and the place for questions:
 | Settings from a page in a browser | at a PC | at a PC |
 | Gyro reset with a back button or from the page | not tried on hardware yet | at a PC, on a Switch 2 not yet |
 | Switching the controller off | at a PC, on a Switch 2 not yet | at a PC, on a Switch 2 not yet |
-| Waking the console | not known yet | does not work on a Switch 2 |
+| Waking the console | does not work on a Switch 2 | does not work on a Switch 2 |
 
-**The pair is not stable yet.** With beta 2 a Switch 2 stopped using both halves in the middle of a game, and once
-after its own Joy-Con had been attached. The cause is not known. Since then the pair comes back by itself with
-the next button, which has not been tried on a console yet. The Pro Controller has no such trouble.
+**The pair is new and has not been played for long.** With beta 2 a Switch 2 stopped using both halves in the middle
+of a game, and once after its own Joy-Con had been attached. A fault that lost commands has been corrected since,
+and the next session on a Switch 2 ran for over 40 minutes without a drop-out. One session is no proof. Should it
+happen again, press any button: the pair plugs itself in again, which has been tried at a PC only. The Pro
+Controller has no such trouble.
 
-Real controllers wake a Switch 2 over Bluetooth, and this board has no radio. The firmware tries it
-over USB, which may turn out to be impossible.
+Real controllers wake a Switch 2 over Bluetooth, and this board has no radio. While the console slept, the
+dock gave the board power, but there was no sign of a USB host, so a signal over the cable reached nobody.
 
 ## Controls
 
@@ -77,7 +79,7 @@ remembered.
 
 | Pair of Joy-Con 2 | |
 |---|---|
-| cyan | the console has not connected a half yet |
+| cyan | the console has not connected a half yet, or it sleeps in the dock |
 | orange | one half is connected |
 | blue | both are connected |
 | green | the mouse is in use |
